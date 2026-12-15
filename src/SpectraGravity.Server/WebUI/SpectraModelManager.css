@@ -1,0 +1,167 @@
+/* ═══ SPECTRA MODEL MANAGER — Cyberpunk Theme ═══ */
+@import url('./SpectraUI.css'); /* We can import the base styles, but since it's a standalone file, let's just duplicate the essentials or define what we need. */
+
+/* Wait, we already have SpectraUI.css in the same directory, which defines all the core variables, panels, topbar, grid, buttons. 
+   We will just rely on SpectraUI.css for base styling, and add specific model manager styles here. */
+
+.local-models-list, .preset-models-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 500px;
+  overflow-y: auto;
+}
+
+.local-models-list::-webkit-scrollbar, .preset-models-list::-webkit-scrollbar {
+  width: 4px;
+}
+.local-models-list::-webkit-scrollbar-thumb, .preset-models-list::-webkit-scrollbar-thumb {
+  background: var(--border2);
+}
+
+.model-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background: rgba(0, 243, 255, 0.02);
+  border: 1px solid var(--border);
+  transition: all 0.25s;
+}
+
+.model-item:hover {
+  background: rgba(0, 243, 255, 0.05);
+  border-color: rgba(0, 243, 255, 0.25);
+  box-shadow: 0 0 16px rgba(0, 243, 255, 0.08);
+}
+
+.model-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.model-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: 0.5px;
+}
+
+.model-meta {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.model-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.btn-small {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  padding: 4px 8px;
+  background: transparent;
+  border: 1px solid var(--border2);
+  color: var(--cyan);
+  cursor: pointer;
+  transition: all 0.2s;
+  letter-spacing: 1px;
+}
+
+.btn-small:hover {
+  background: rgba(0, 243, 255, 0.1);
+  box-shadow: 0 0 10px rgba(0, 243, 255, 0.2);
+}
+
+.btn-small.danger {
+  color: var(--pink);
+  border-color: rgba(255, 0, 255, 0.3);
+}
+
+.btn-small.danger:hover {
+  background: rgba(255, 0, 255, 0.1);
+  box-shadow: 0 0 10px rgba(255, 0, 255, 0.2);
+}
+
+.btn-small.primary {
+  background: rgba(0, 243, 255, 0.08);
+  border-color: var(--cyan);
+}
+.btn-small.primary:hover {
+  background: rgba(0, 243, 255, 0.15);
+  box-shadow: 0 0 15px rgba(0, 243, 255, 0.3);
+}
+
+.empty-state {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  text-align: center;
+  padding: 20px;
+  letter-spacing: 2px;
+  border: 1px dashed var(--border);
+}
+
+.full-width {
+  width: 100%;
+}
+
+.active-downloads {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.download-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--border2);
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.dl-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.dl-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cyan);
+}
+
+.dl-percent {
+  font-family: var(--font-hud);
+  font-size: 12px;
+  color: var(--green);
+}
+
+.dl-progress-bar {
+  width: 100%;
+  height: 4px;
+  background: rgba(0, 243, 255, 0.1);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.dl-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, var(--cyan), var(--green));
+  box-shadow: 0 0 10px var(--green);
+  transition: width 0.2s ease;
+}
+
+.dl-meta {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--muted);
+}

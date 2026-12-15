@@ -111,13 +111,9 @@ public sealed class PacketRingBuffer
     {
         if (filter == null) return true;
 
-        if (!string.IsNullOrEmpty(filter.Protocol) && !string.Equals(filter.Protocol, "ALL", StringComparison.OrdinalIgnoreCase))
+        if (!p.Protocol.MatchesFilter(filter.Protocol))
         {
-            if (filter.Protocol.Equals("TLS", StringComparison.OrdinalIgnoreCase) && p.Protocol != PacketProtocol.Tls) return false;
-            if (filter.Protocol.Equals("DNS", StringComparison.OrdinalIgnoreCase) && p.Protocol != PacketProtocol.Dns) return false;
-            if (filter.Protocol.Equals("HTTP", StringComparison.OrdinalIgnoreCase) && p.Protocol != PacketProtocol.Http) return false;
-            if (filter.Protocol.Equals("TCP", StringComparison.OrdinalIgnoreCase) && p.Protocol != PacketProtocol.Tcp && p.Protocol != PacketProtocol.Tls && p.Protocol != PacketProtocol.Http) return false;
-            if (filter.Protocol.Equals("UDP", StringComparison.OrdinalIgnoreCase) && p.Protocol != PacketProtocol.Udp && p.Protocol != PacketProtocol.Dns) return false;
+            return false;
         }
 
         if (filter.Port.HasValue && p.SourcePort != filter.Port.Value && p.DestinationPort != filter.Port.Value)

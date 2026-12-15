@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SPECTRA — GGUF Metadata Editor</title>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;600;700;900&family=Rajdhani:wght@300;400;600;700&family=Roboto+Mono:wght@300;400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./SpectraGGUFEditor.css">
+</head>
+<body>
+
+<!-- ═══ BOOT OVERLAY ═══ -->
+<div id="bootOverlay">
+  <canvas id="bootCanvas"></canvas>
+  <div class="boot-sequence">
+    <div class="boot-logo" id="bootLogo">SPECTRA</div>
+    <div class="boot-line" style="animation-delay:0.4s">■ METADATA INJECTION SYSTEM INITIALIZING...</div>
+    <div class="boot-line" style="animation-delay:0.8s">■ SPECTRA SUITE BRIDGE... <span class="ok">OK</span></div>
+    <div class="boot-line" style="animation-delay:1.2s">■ AWAITING FILE HANDSHAKE... <span class="live">LIVE</span></div>
+    <div class="boot-bar-wrap" style="animation-delay:1.6s">
+      <div class="boot-bar-fill" id="bootBarFill"></div>
+    </div>
+    <div class="boot-status" id="bootStatus" style="animation-delay:1.8s">READY FOR GGUF STREAM</div>
+  </div>
+</div>
+
+<!-- ═══ MAIN UI ═══ -->
+<div id="mainUI" class="hidden">
+
+  <!-- ── Top bar ── -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="logo-cluster">
+        <span class="logo-text">SPECTRA</span>
+        <span class="logo-sub">GGUF METADATA EDITOR // INJECTION PROTOCOL</span>
+      </div>
+      <div class="status-cluster">
+        <div class="status-pill active" id="statusPill">
+          <span class="status-dot"></span>
+          <span class="status-label" id="statusLabel">EDITOR LIVE</span>
+        </div>
+        <div class="ue-badge" id="loadedFileBadge">NO FILE LOADED</div>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <div class="sys-clock" id="sysClock">00:00:00</div>
+      <button class="icon-btn danger" onclick="closeWidget()" title="Close Editor">✕</button>
+    </div>
+  </header>
+
+  <!-- ── Main grid ── -->
+  <main class="main-grid">
+
+    <!-- ══ LEFT COLUMN ══ -->
+    <div class="col col-left">
+      <!-- File Stats -->
+      <div class="panel" data-label="FILE STATS">
+        <div class="panel-header">
+          <span class="panel-title">CORE METRICS</span>
+        </div>
+        <div class="panel-body">
+          <div class="stat-row">
+            <span class="stat-label">GGUF VERSION</span>
+            <span class="stat-value" id="statVersion">--</span>
+          </div>
+          <div class="stat-row">
+            <span class="stat-label">TENSOR COUNT</span>
+            <span class="stat-value" id="statTensors">--</span>
+          </div>
+          <div class="stat-row">
+            <span class="stat-label">METADATA KV COUNT</span>
+            <span class="stat-value" id="statKVCount">--</span>
+          </div>
+          <div class="stat-row">
+            <span class="stat-label">ALIGNMENT</span>
+            <span class="stat-value" id="statAlignment">--</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══ CENTER COLUMN ══ -->
+    <div class="col col-center">
+      <!-- Metadata Grid -->
+      <div class="panel" data-label="METADATA">
+        <div class="panel-header">
+          <span class="panel-title">KEY-VALUE REGISTRY</span>
+          <div class="panel-actions">
+            <input type="text" id="searchInput" class="neon-input small" placeholder="SEARCH KEYS..." oninput="filterKeys()">
+          </div>
+        </div>
+        <div class="panel-body no-padding">
+          <div class="kv-list-header">
+            <div class="kv-col-key">KEY</div>
+            <div class="kv-col-type">TYPE</div>
+            <div class="kv-col-val">VALUE</div>
+            <div class="kv-col-act">ACT</div>
+          </div>
+          <div class="kv-list" id="kvList">
+            <div class="empty-state" id="kvEmptyState">AWAITING GGUF FILE DATA...</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══ RIGHT COLUMN ══ -->
+    <div class="col col-right">
+      <!-- Add Key -->
+      <div class="panel" data-label="INJECTION">
+        <div class="panel-header">
+          <span class="panel-title">INJECT NEW KEY</span>
+        </div>
+        <div class="panel-body">
+          <div class="field-label">KEY NAME</div>
+          <input type="text" id="newKeyName" class="neon-input full" placeholder="e.g. general.name">
+          
+          <div class="field-label" style="margin-top:12px;">VALUE TYPE</div>
+          <select id="newKeyType" class="neon-select full">
+            <option value="String">String</option>
+            <option value="Int32">Int32</option>
+            <option value="Float32">Float32</option>
+            <option value="Bool">Bool</option>
+          </select>
+
+          <div class="field-label" style="margin-top:12px;">VALUE</div>
+          <input type="text" id="newKeyValue" class="neon-input full" placeholder="Enter value...">
+          
+          <button class="commit-btn secondary full-width" style="margin-top:16px;" onclick="addMetadataKey()">
+            <span>+ ADD KEY TO REGISTRY</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Log Stream -->
+      <div class="panel" data-label="SYSTEM">
+        <div class="panel-header">
+          <span class="panel-title">OPERATION LOG</span>
+        </div>
+        <div class="panel-body">
+          <div class="log-stream" id="logStream" style="height: 150px;">
+            <div class="log-line">[00:00:00] <span class="ok">SYS</span> Editor initialized</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- ── Footer bar ── -->
+  <footer class="commit-bar">
+    <div class="commit-left">
+      <div class="changes-indicator" id="diskSpaceIndicator">
+        <span class="changes-dot" style="background:var(--magenta); box-shadow:0 0 8px var(--magenta);"></span>
+        <span id="diskSpaceText">PENDING CHANGES: <span id="pendingCount">0</span></span>
+      </div>
+    </div>
+    <div class="commit-right">
+      <button class="commit-btn primary" onclick="saveChanges()">
+        <span>✓ SAVE FILE TO DISK</span>
+      </button>
+    </div>
+  </footer>
+
+</div><!-- /mainUI -->
+
+<!-- Inline Edit Modal Overlay -->
+<div id="editModal" class="modal-overlay hidden">
+  <div class="modal-box">
+    <div class="modal-header">EDIT VALUE: <span id="editModalKey"></span></div>
+    <div class="modal-body">
+      <div class="field-label">VALUE (<span id="editModalType"></span>)</div>
+      <textarea id="editModalValue" class="neon-textarea full" rows="4"></textarea>
+    </div>
+    <div class="modal-footer">
+      <button class="btn-small danger" onclick="closeEditModal()">CANCEL</button>
+      <button class="btn-small primary" onclick="commitEditModal()">SAVE</button>
+    </div>
+  </div>
+</div>
+
+<!-- Tooltip -->
+<div id="tooltip" class="tooltip"></div>
+
+<script src="./SpectraGGUFEditor.js"></script>
+</body>
+</html>

@@ -49,6 +49,7 @@ public sealed class DnsServer : IDisposable
     private readonly ClientGroupManager _groupManager;
     private readonly ConditionalForwarder _conditionalForwarder;
     private readonly DnsHistoryDatabase? _historyDb;
+    private readonly Func<string, IPAddress, bool, FilterDecision?>? _domainThreatHook;
     private readonly SemaphoreSlim _slots = new(MaxParallel, MaxParallel);
 
     private CancellationTokenSource? _cts;
@@ -69,7 +70,8 @@ public sealed class DnsServer : IDisposable
         ClientGroupManager? groupManager = null,
         ConditionalForwarder? conditionalForwarder = null,
         DnsHistoryDatabase? historyDb = null,
-        Func<DomainFilter>? lanFilter = null)
+        Func<DomainFilter>? lanFilter = null,
+        Func<string, IPAddress, bool, FilterDecision?>? domainThreatHook = null)
     {
         _settings = settings;
         _filter = filter;
@@ -82,6 +84,7 @@ public sealed class DnsServer : IDisposable
         _groupManager = groupManager ?? new ClientGroupManager(settings.ClientGroups, filter, lanFilter);
         _conditionalForwarder = conditionalForwarder ?? new ConditionalForwarder(settings.ConditionalForwarding);
         _historyDb = historyDb;
+        _domainThreatHook = domainThreatHook;
     }
 
     public ClientAccessPolicy ClientAccess => _clientAccessPolicy;
@@ -95,19 +98,64 @@ public sealed class DnsServer : IDisposable
     /// <summary>Raised for every answered query (on a background thread).</summary>
     public event Action<DnsLogEntry>? Queried;
 
-    /// <summary>Evaluates a domain against the client's assigned group and current pause state.</summary>
+    /// <summary>Evaluates a domain against any active per-device bedtime curfew, client group, pause state, and DGA threat hunting.</summary>
     public FilterDecision DecideForClient(IPAddress clientIp, string domain)
     {
-        string d = DomainFilter.Normalize(domain);
-        if (d.Length == 0) return FilterDecision.NoMatch;
+        return DecideForClientCore(clientIp, domain).Decision;
+    }
 
+    private (FilterDecision Decision, ClientGroup Group, DomainFilter GroupFilter, bool EffectiveBlocking) DecideForClientCore(IPAddress clientIp, string domain)
+    {
+        string d = DomainFilter.Normalize(domain);
         bool paused = _isBlockingPaused?.Invoke() == true;
         var (group, groupFilter, groupBlocking) = _groupManager.GetGroupForClient(clientIp);
-        if (paused || !groupBlocking)
+        bool effectiveBlocking = !paused && groupBlocking;
+
+        if (d.Length == 0)
+            return (FilterDecision.NoMatch, group, groupFilter, effectiveBlocking);
+
+        // 1. Evaluate active per-device bedtime / curfew rule first
+        try
         {
-            return new FilterDecision(FilterAction.Allowed, paused ? "blocking paused" : $"blocking disabled for {group.Name}");
+            var curfews = _settings.ClientCurfews;
+            if (curfews != null && curfews.Count > 0)
+            {
+                string clientStr = clientIp.ToString();
+                var nowLocal = DateTime.Now;
+                for (int i = 0; i < curfews.Count; i++)
+                {
+                    var rule = curfews[i];
+                    if (rule.Enabled &&
+                        string.Equals(rule.DeviceIp?.Trim(), clientStr, StringComparison.OrdinalIgnoreCase) &&
+                        rule.IsActiveAt(nowLocal))
+                    {
+                        if (rule.BlockAllTraffic || DeviceCurfewRule.IsEntertainmentDomain(d))
+                        {
+                            string scope = rule.BlockAllTraffic ? "All Traffic" : "Social & Streaming";
+                            return (new FilterDecision(FilterAction.Blocked, $"🌙 Bedtime Curfew ({rule.StartTime}-{rule.EndTime} • {scope})"), group, groupFilter, effectiveBlocking);
+                        }
+                    }
+                }
+            }
         }
-        return groupFilter.Decide(d);
+        catch { }
+
+        if (!effectiveBlocking)
+        {
+            return (new FilterDecision(FilterAction.Allowed, paused ? "blocking paused" : $"blocking disabled for {group.Name}"), group, groupFilter, effectiveBlocking);
+        }
+
+        var decision = groupFilter.Decide(d);
+        if (decision.Action != FilterAction.Blocked && _domainThreatHook is not null)
+        {
+            var dgaDecision = _domainThreatHook(d, clientIp, decision.Action == FilterAction.Allowed);
+            if (dgaDecision is { Action: FilterAction.Blocked })
+            {
+                return (dgaDecision, group, groupFilter, effectiveBlocking);
+            }
+        }
+
+        return (decision, group, groupFilter, effectiveBlocking);
     }
 
     /// <summary>Binds the sockets and starts answering. Throws a SocketException when the address or port is already in use.</summary>
@@ -390,13 +438,7 @@ public sealed class DnsServer : IDisposable
             }
         }
 
-        bool paused = _isBlockingPaused?.Invoke() == true;
-        var (group, groupFilter, groupBlocking) = _groupManager.GetGroupForClient(client.Address);
-        bool effectiveBlocking = !paused && groupBlocking;
-
-        var decision = effectiveBlocking
-            ? groupFilter.Decide(domain)
-            : new FilterDecision(FilterAction.Allowed, paused ? "blocking paused" : $"blocking disabled for {group.Name}");
+        var (decision, group, groupFilter, effectiveBlocking) = DecideForClientCore(clientAddr, domain);
 
         if (decision.Action == FilterAction.Blocked)
         {

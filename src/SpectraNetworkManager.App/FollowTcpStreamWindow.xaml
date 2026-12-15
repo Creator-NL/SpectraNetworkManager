@@ -1,0 +1,89 @@
+<Window x:Class="SpectraNetworkManager.Ui.FollowTcpStreamWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Follow TCP Stream (Wireshark Stream Reassembler)" Width="920" Height="640" MinWidth="720" MinHeight="480"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Icon="app.ico"
+        Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="Segoe UI">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <DockPanel Grid.Row="0" Margin="0,0,0,10">
+            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Cyan}" BorderThickness="1" CornerRadius="3" Padding="8,3" Margin="0,0,6,0">
+                    <TextBlock x:Name="ClientBytesBadge" Text="Client: 0 B" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Cyan}"/>
+                </Border>
+                <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Magenta}" BorderThickness="1" CornerRadius="3" Padding="8,3">
+                    <TextBlock x:Name="ServerBytesBadge" Text="Server: 0 B" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Magenta}"/>
+                </Border>
+            </StackPanel>
+            <StackPanel>
+                <TextBlock Text="🧵 FOLLOW TCP STREAM // BIDIRECTIONAL REASSEMBLY" FontSize="15" FontWeight="Bold" FontFamily="Bahnschrift" Foreground="{StaticResource Cyan}"/>
+                <TextBlock x:Name="StreamEndpointsText" Text="192.168.1.X:54321 ⇄ 1.2.3.4:443" FontFamily="Consolas" FontSize="11.5" Foreground="{StaticResource Text}" Margin="0,3,0,0"/>
+            </StackPanel>
+        </DockPanel>
+
+        <!-- Encrypted / Info Banner -->
+        <Border x:Name="TlsNoticeBanner" Grid.Row="1" Background="#1E1828" BorderBrush="{StaticResource Amber}" BorderThickness="1" CornerRadius="4" Padding="10,6" Margin="0,0,0,8" Visibility="Collapsed">
+            <DockPanel LastChildFill="True">
+                <Button x:Name="OpenTlsDecryptBtn" DockPanel.Dock="Right" Content="🔐 Decrypt with SSLKEYLOGFILE..." Click="OnOpenTlsDecryptClick"
+                        Padding="10,3" Margin="10,0,0,0" Foreground="{StaticResource Cyan}" FontWeight="SemiBold" Visibility="Collapsed"
+                        ToolTip="Open the TLS / HTTPS Decryption Hub pre-selected to this encrypted session."/>
+                <TextBlock Text="🔒 Note: This stream contains TLS-encrypted traffic (HTTPS). Use 'Decrypt with SSLKEYLOGFILE' to decode TLS 1.2/1.3 &amp; HTTP/2 frames, or switch format to 'Hex Dump'."
+                           FontSize="11" Foreground="{StaticResource Amber}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+            </DockPanel>
+        </Border>
+
+        <!-- Controls Toolbar -->
+        <Border Grid.Row="2" Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10,7" Margin="0,0,0,8">
+            <DockPanel LastChildFill="False">
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
+                    <TextBlock Text="Direction:" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="11"/>
+                    <ComboBox x:Name="DirectionFilterCombo" Width="175" Height="26" FontSize="11" Margin="0,0,14,0" SelectedIndex="0" SelectionChanged="OnRenderOptionsChanged">
+                        <ComboBoxItem Content="Entire Conversation (Both)"/>
+                        <ComboBoxItem Content="Client Request Only (Cyan)"/>
+                        <ComboBoxItem Content="Server Response Only (Magenta)"/>
+                    </ComboBox>
+
+                    <TextBlock Text="Show As:" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="11"/>
+                    <ComboBox x:Name="FormatCombo" Width="135" Height="26" FontSize="11" Margin="0,0,14,0" SelectedIndex="0" SelectionChanged="OnRenderOptionsChanged">
+                        <ComboBoxItem Content="ASCII Text"/>
+                        <ComboBoxItem Content="UTF-8 Text"/>
+                        <ComboBoxItem Content="Hex Dump"/>
+                        <ComboBoxItem Content="C Byte Array (\x)"/>
+                    </ComboBox>
+
+                    <TextBlock Text="Find:" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="11"/>
+                    <TextBox x:Name="StreamSearchBox" Width="165" Height="26" VerticalContentAlignment="Center" TextChanged="OnRenderOptionsChanged" ToolTip="Filter turns containing matching text"/>
+                </StackPanel>
+
+                <TextBlock x:Name="StreamMetaText" DockPanel.Dock="Right" Text="0 segments" VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource Muted}"/>
+            </DockPanel>
+        </Border>
+
+        <!-- Dual-Color Dialogue Viewer -->
+        <Border Grid.Row="3" Background="#0A0E17" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="4">
+            <RichTextBox x:Name="StreamRichTextBox" IsReadOnly="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                         Background="#0A0E17" BorderThickness="0" FontFamily="Consolas" FontSize="12" Padding="8"/>
+        </Border>
+
+        <!-- Footer -->
+        <DockPanel Grid.Row="4" Margin="0,10,0,0" LastChildFill="False">
+            <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                <Button Content="📋 Copy Stream Text" Padding="12,5" Margin="0,0,8,0" Foreground="{StaticResource Cyan}" FontWeight="SemiBold" Click="OnCopyStreamClick"/>
+                <Button Content="💾 Save Raw Stream..." Padding="12,5" Margin="0,0,8,0" Click="OnSaveRawClick"/>
+                <Button Content="🗂️ Carve Objects / Files..." Padding="12,5" Margin="0,0,8,0" Foreground="{StaticResource Amber}" FontWeight="SemiBold" Click="OnCarveObjectsClick"
+                        ToolTip="Extract transferred PNG/JPEG/WEBP, HTML/JS/CSS/JSON, ZIP, MSI, and PE executables from this stream with SHA-256 VirusTotal hashing."/>
+            </StackPanel>
+            <TextBlock x:Name="CopyConfirmText" Text="" FontSize="11" Foreground="{StaticResource Green}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+            <Button Content="Close" Width="90" Padding="10,5" DockPanel.Dock="Right" IsDefault="True" IsCancel="True" Click="OnCloseClick"/>
+        </DockPanel>
+    </Grid>
+</Window>

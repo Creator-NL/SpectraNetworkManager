@@ -365,6 +365,161 @@ runTest('Scenario 11: Long infomercial ad (2:22 / 142s) is accelerated and skipp
   assert(h.video.currentTime >= 141.5, '2:22 ad video must seek to the end (currentTime >= 141.5s)');
 });
 
+// --- Test 12: AI Ad Investigator Live Cosmetic Injection & Scroll Lock Repair ---
+runTest('Scenario 12: AI CSS rule injects cosmetic stylesheet & restores body scroll via spectra_rules_updated', () => {
+  const listeners = [];
+  const headChildren = [];
+  const bodyProps = {};
+  const htmlProps = {};
+  const makeStyleObj = (store) => ({
+    setProperty: (k, v) => { store[k] = v; }
+  });
+  const docMock = {
+    documentElement: { setAttribute() {}, getAttribute() { return null; }, style: makeStyleObj(htmlProps), appendChild() {} },
+    body: { style: makeStyleObj(bodyProps), appendChild() {} },
+    head: { appendChild(el) { headChildren.push(el); } },
+    getElementById: (id) => headChildren.find((c) => c.id === id) || null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    createElement: (tag) => ({ tagName: tag.toUpperCase(), style: {}, textContent: '', appendChild() {} }),
+    addEventListener() {}
+  };
+  const winMock = {
+    location: { pathname: '/article', hostname: 'articles.example', href: 'https://articles.example/article', reload() {} },
+    addEventListener() {},
+    history: { pushState() {}, replaceState() {} }
+  };
+  const ctx = vm.createContext({
+    document: docMock,
+    window: winMock,
+    location: winMock.location,
+    history: winMock.history,
+    chrome: {
+      storage: { local: { get: (k, cb) => cb && cb({}) }, onChanged: { addListener() {} } },
+      runtime: { onMessage: { addListener: (fn) => listeners.push(fn) }, sendMessage: () => {} }
+    },
+    sessionStorage: { getItem: () => null, setItem() {} },
+    MutationObserver: function() { this.observe = () => {}; },
+    setInterval() { return 1; },
+    setTimeout() { return 1; },
+    console, Promise, Number, Math, Date, Boolean, Array, Object, String, Error, JSON, URL, RegExp
+  });
+  vm.runInContext(contentJsSource, ctx);
+
+  assert(listeners.length >= 1, 'Content script must register runtime.onMessage listener');
+  listeners[0]({
+    type: 'spectra_rules_updated',
+    customRules: [
+      {
+        id: 'ai-css-1',
+        action: 'block',
+        enabled: true,
+        domain: 'articles.example',
+        cssSelector: 'div[class*="anti-adblock"]',
+        restoreBodyScroll: true
+      }
+    ]
+  });
+
+  const styleEl = headChildren.find((c) => c.id === 'spectra-ai-cosmetic-rules');
+  assert(styleEl && styleEl.textContent.includes('div[class*="anti-adblock"]'), 'Injected stylesheet must contain AI CSS selector');
+  assert(styleEl.textContent.includes('display: none !important'), 'Injected CSS rule must hide target element');
+  assert(bodyProps.overflow === 'auto' && htmlProps.overflow === 'auto', 'Body and HTML overflow scroll lock must be restored to auto');
+});
+
+// --- Test 13: Single YouTube Video Rule Must Never Block Whole YouTube Homepage ---
+runTest('Scenario 13: Picked YouTube video rule blocks only that video and never whole youtube.com', () => {
+  const listeners = [];
+  let pageBlocked = false;
+  let playerBlocked = false;
+  const docMock = {
+    documentElement: {
+      setAttribute() {},
+      getAttribute() { return null; },
+      style: { setProperty() {} },
+      appendChild(el) { if (el && el.id === 'spectra-page-block-overlay') pageBlocked = true; }
+    },
+    body: {
+      style: { setProperty() {} },
+      appendChild(el) { if (el && el.id === 'spectra-page-block-overlay') pageBlocked = true; }
+    },
+    head: { appendChild() {} },
+    getElementById: () => null,
+    querySelector: (sel) => {
+      if (sel && sel.includes('movie_player')) {
+        return {
+          style: {},
+          appendChild(el) { if (el && el.id === 'spectra-player-block-overlay') playerBlocked = true; }
+        };
+      }
+      return null;
+    },
+    querySelectorAll: () => [],
+    createElement: (tag) => ({
+      tagName: tag.toUpperCase(),
+      id: '',
+      style: {},
+      textContent: '',
+      innerHTML: '',
+      appendChild() {},
+      querySelector: () => null
+    }),
+    addEventListener() {}
+  };
+  const winMock = {
+    location: { pathname: '/', hostname: 'www.youtube.com', origin: 'https://www.youtube.com', href: 'https://www.youtube.com/', reload() {} },
+    addEventListener() {},
+    history: { pushState() {}, replaceState() {} }
+  };
+  const ctx = vm.createContext({
+    document: docMock,
+    window: winMock,
+    location: winMock.location,
+    history: winMock.history,
+    chrome: {
+      storage: { local: { get: (k, cb) => cb && cb({}) }, onChanged: { addListener() {} } },
+      runtime: { onMessage: { addListener: (fn) => listeners.push(fn) }, sendMessage: () => {} }
+    },
+    sessionStorage: { getItem: () => null, setItem() {} },
+    MutationObserver: function() { this.observe = () => {}; },
+    setInterval() { return 1; },
+    setTimeout() { return 1; },
+    console, Promise, Number, Math, Date, Boolean, Array, Object, String, Error, JSON, URL, RegExp
+  });
+  vm.runInContext(contentJsSource, ctx);
+
+  // Even if a legacy rule includes domain: 'www.youtube.com' alongside pattern/url, homepage must NOT be blocked
+  const rulesMsg = {
+    type: 'spectra_rules_updated',
+    customRules: [
+      {
+        id: 'picker-yt-1',
+        title: 'Single Blocked Video',
+        pattern: '*://*.youtube.com/watch*v=FqcEyssjtvI*',
+        url: '*://*.youtube.com/watch*v=FqcEyssjtvI*',
+        videoId: 'FqcEyssjtvI',
+        domain: 'www.youtube.com',
+        action: 'block',
+        resourceType: 'all',
+        enabled: true
+      }
+    ]
+  };
+  listeners[0](rulesMsg);
+  assert(!pageBlocked && !playerBlocked, 'YouTube homepage must NOT be blocked by a single-video rule');
+
+  // Navigating to a different YouTube video must also remain unblocked
+  winMock.location.pathname = '/watch';
+  winMock.location.href = 'https://www.youtube.com/watch?v=Different99';
+  listeners[0](rulesMsg);
+  assert(!pageBlocked && !playerBlocked, 'Different YouTube video must NOT be blocked');
+
+  // Navigating to the actual blocked video MUST block its player
+  winMock.location.href = 'https://www.youtube.com/watch?v=FqcEyssjtvI';
+  listeners[0](rulesMsg);
+  assert(playerBlocked && !pageBlocked, 'Exact picked YouTube video must trigger player block overlay');
+});
+
 console.log('\n-------------------------------------------------------------');
 console.log(` Results: ${passedCount} Passed, ${failedCount} Failed`);
 console.log('=============================================================\n');

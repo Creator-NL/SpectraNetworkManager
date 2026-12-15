@@ -1,5 +1,6 @@
 ﻿using System.Threading.Channels;
 using Microsoft.Data.Sqlite;
+using SpectraNetworkManager.Core.Hunting;
 
 namespace SpectraNetworkManager.Core;
 
@@ -29,7 +30,7 @@ public sealed record ProgramTrafficSummary(
 /// </summary>
 public sealed class NetworkHistoryDatabase : IAsyncDisposable, IDisposable
 {
-    private readonly string _dbPath;
+    private string _dbPath;
     private readonly Channel<ConnectionHistoryRecord> _connChannel = Channel.CreateBounded<ConnectionHistoryRecord>(new BoundedChannelOptions(10000)
     {
         FullMode = BoundedChannelFullMode.DropOldest
@@ -58,51 +59,71 @@ public sealed class NetworkHistoryDatabase : IAsyncDisposable, IDisposable
 
     private void InitializeDatabase()
     {
-        using var conn = new SqliteConnection($"Data Source={_dbPath}");
-        conn.Open();
+        _dbPath = SqliteDatabaseBootstrap.OpenAndInitializeWithRecovery(_dbPath, conn =>
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"
+                PRAGMA journal_mode=WAL;
+                PRAGMA synchronous=NORMAL;
 
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = @"
-            PRAGMA journal_mode=WAL;
-            PRAGMA synchronous=NORMAL;
+                CREATE TABLE IF NOT EXISTS schema_migrations (
+                    version INTEGER PRIMARY KEY,
+                    applied_at TEXT NOT NULL
+                );
 
-            CREATE TABLE IF NOT EXISTS schema_migrations (
-                version INTEGER PRIMARY KEY,
-                applied_at TEXT NOT NULL
-            );
+                CREATE TABLE IF NOT EXISTS connections_seen (
+                    program TEXT NOT NULL,
+                    remote TEXT NOT NULL,
+                    port INTEGER NOT NULL,
+                    proto TEXT NOT NULL,
+                    first_seen INTEGER NOT NULL,
+                    last_seen INTEGER NOT NULL,
+                    PRIMARY KEY (program, remote, port, proto)
+                );
+                CREATE INDEX IF NOT EXISTS idx_conn_last_seen ON connections_seen(last_seen);
 
-            CREATE TABLE IF NOT EXISTS connections_seen (
-                program TEXT NOT NULL,
-                remote TEXT NOT NULL,
-                port INTEGER NOT NULL,
-                proto TEXT NOT NULL,
-                first_seen INTEGER NOT NULL,
-                last_seen INTEGER NOT NULL,
-                PRIMARY KEY (program, remote, port, proto)
-            );
-            CREATE INDEX IF NOT EXISTS idx_conn_last_seen ON connections_seen(last_seen);
+                CREATE TABLE IF NOT EXISTS bandwidth_minute (
+                    minute INTEGER NOT NULL,
+                    program TEXT NOT NULL,
+                    bytes_in INTEGER NOT NULL,
+                    bytes_out INTEGER NOT NULL,
+                    PRIMARY KEY (minute, program)
+                );
+                CREATE INDEX IF NOT EXISTS idx_bw_minute ON bandwidth_minute(minute);
 
-            CREATE TABLE IF NOT EXISTS bandwidth_minute (
-                minute INTEGER NOT NULL,
-                program TEXT NOT NULL,
-                bytes_in INTEGER NOT NULL,
-                bytes_out INTEGER NOT NULL,
-                PRIMARY KEY (minute, program)
-            );
-            CREATE INDEX IF NOT EXISTS idx_bw_minute ON bandwidth_minute(minute);
-        ";
-        cmd.ExecuteNonQuery();
+                DELETE FROM bandwidth_minute
+                WHERE program LIKE '(pid %'
+                   OR program LIKE 'PID %'
+                   OR program LIKE '(none%'
+                   OR program IN ('unknown', '(unknown)');
+
+                DELETE FROM connections_seen
+                WHERE program LIKE '(pid %'
+                   OR program LIKE 'PID %'
+                   OR program LIKE '(none%'
+                   OR program IN ('unknown', '(unknown)');
+            ";
+            cmd.ExecuteNonQuery();
+        });
+    }
+
+    public static bool IsSyntheticProgramKey(string? program)
+    {
+        if (string.IsNullOrWhiteSpace(program)) return true;
+        string trimmed = program.Trim();
+        return BehaviorBaselineStore.IsSyntheticProcessName(trimmed) ||
+               trimmed.Equals("(unknown)", StringComparison.OrdinalIgnoreCase);
     }
 
     public void RecordConnection(string program, string remote, int port, string proto, DateTimeOffset time)
     {
-        if (_disposed) return;
+        if (_disposed || IsSyntheticProgramKey(program)) return;
         _connChannel.Writer.TryWrite(new ConnectionHistoryRecord(program, remote, port, proto, time, time));
     }
 
     public void RecordBandwidth(DateTimeOffset minute, string program, long bytesIn, long bytesOut)
     {
-        if (_disposed || (bytesIn == 0 && bytesOut == 0)) return;
+        if (_disposed || (bytesIn == 0 && bytesOut == 0) || IsSyntheticProgramKey(program)) return;
         _bwChannel.Writer.TryWrite(new BandwidthMinuteRecord(minute, program, bytesIn, bytesOut));
     }
 
@@ -149,6 +170,10 @@ public sealed class NetworkHistoryDatabase : IAsyncDisposable, IDisposable
             SELECT program, SUM(bytes_in) AS total_in, SUM(bytes_out) AS total_out, MAX(minute) AS last_min
             FROM bandwidth_minute
             WHERE minute >= @cutoff
+              AND program NOT LIKE '(pid %'
+              AND program NOT LIKE 'PID %'
+              AND program NOT LIKE '(none%'
+              AND program NOT IN ('unknown', '(unknown)')
             GROUP BY program
             ORDER BY (SUM(bytes_in) + SUM(bytes_out)) DESC
             LIMIT 50;

@@ -91,4 +91,41 @@ public class NetworkHistoryDatabaseTests : IDisposable
         Assert.Single(remaining);
         Assert.Equal(@"C:\App\new.exe", remaining[0].Program);
     }
+
+    [Fact]
+    public async Task NetworkHistory_RejectsAndPurgesSyntheticPidNames_WhileKeepingRealPrograms()
+    {
+        await using (var seedDb = new NetworkHistoryDatabase(_tempDbFile))
+        {
+            var now = DateTimeOffset.UtcNow;
+            seedDb.RecordBandwidth(now, @"D:\Roberts Space Industries\RSI Launcher\RSI Launcher.exe", 125_000_000, 850_000);
+            seedDb.RecordBandwidth(now, "System", 5_700, 170_000);
+            seedDb.RecordBandwidth(now, "(pid 11352)", 99_000_000, 3_000);
+            seedDb.RecordBandwidth(now, "(none / closing)", 500, 500);
+            seedDb.RecordBandwidth(now, "(unknown)", 200, 200);
+            seedDb.RecordConnection("(pid 9368)", "34.153.8.15", 443, "TCP", now);
+        }
+
+        // Simulate legacy polluted row already stored in SQLite before upgrade
+        await using (var rawConn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_tempDbFile}"))
+        {
+            await rawConn.OpenAsync();
+            await using var cmd = rawConn.CreateCommand();
+            long nowMin = (DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 60) * 60;
+            cmd.CommandText = "INSERT INTO bandwidth_minute (minute, program, bytes_in, bytes_out) VALUES (@m, '(pid 5512)', 62900000, 7800);";
+            cmd.Parameters.AddWithValue("@m", nowMin);
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        // Re-opening NetworkHistoryDatabase should purge legacy "(pid ...)" rows and keep real apps + System
+        await using var reopened = new NetworkHistoryDatabase(_tempDbFile);
+        var top = await reopened.GetTopTalkersAsync(TimeSpan.FromHours(1));
+        var recentConns = await reopened.GetRecentConnectionsAsync(20);
+
+        Assert.Equal(2, top.Count);
+        Assert.Equal(@"D:\Roberts Space Industries\RSI Launcher\RSI Launcher.exe", top[0].Program);
+        Assert.Equal("System", top[1].Program);
+        Assert.DoesNotContain(top, t => t.Program.Contains("pid", StringComparison.OrdinalIgnoreCase));
+        Assert.Empty(recentConns);
+    }
 }

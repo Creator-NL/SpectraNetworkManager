@@ -13,7 +13,7 @@ namespace SpectraNetworkManager.Sinkhole;
 public sealed class DnsHistoryDatabase : IDisposable
 {
     private readonly string _connectionString;
-    private readonly string _dbPath;
+    private string _dbPath;
     private readonly Channel<DnsLogEntry> _channel;
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _writerTask;
@@ -27,15 +27,18 @@ public sealed class DnsHistoryDatabase : IDisposable
     {
         _dbPath = dbPath;
         var dir = Path.GetDirectoryName(dbPath);
-        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        if (!string.IsNullOrEmpty(dir))
+        {
+            try { Directory.CreateDirectory(dir); } catch { }
+        }
+
+        InitializeDatabase();
 
         _connectionString = new SqliteConnectionStringBuilder
         {
-            DataSource = dbPath,
+            DataSource = _dbPath,
             Mode = SqliteOpenMode.ReadWriteCreate
         }.ToString();
-
-        InitializeDatabase();
 
         _channel = Channel.CreateBounded<DnsLogEntry>(new BoundedChannelOptions(50_000)
         {
@@ -48,30 +51,30 @@ public sealed class DnsHistoryDatabase : IDisposable
 
     private void InitializeDatabase()
     {
-        using var conn = new SqliteConnection(_connectionString);
-        conn.Open();
+        _dbPath = SpectraNetworkManager.Core.SqliteDatabaseBootstrap.OpenAndInitializeWithRecovery(_dbPath, conn =>
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"
+                PRAGMA journal_mode=WAL;
+                PRAGMA synchronous=NORMAL;
 
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = @"
-            PRAGMA journal_mode=WAL;
-            PRAGMA synchronous=NORMAL;
+                CREATE TABLE IF NOT EXISTS queries (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts TEXT NOT NULL,
+                    client TEXT NOT NULL,
+                    domain TEXT NOT NULL,
+                    qtype TEXT NOT NULL,
+                    outcome TEXT NOT NULL,
+                    detail TEXT,
+                    ms INTEGER NOT NULL
+                );
 
-            CREATE TABLE IF NOT EXISTS queries (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                ts TEXT NOT NULL,
-                client TEXT NOT NULL,
-                domain TEXT NOT NULL,
-                qtype TEXT NOT NULL,
-                outcome TEXT NOT NULL,
-                detail TEXT,
-                ms INTEGER NOT NULL
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_queries_ts ON queries(ts);
-            CREATE INDEX IF NOT EXISTS idx_queries_domain ON queries(domain);
-            CREATE INDEX IF NOT EXISTS idx_queries_client ON queries(client);
-        ";
-        cmd.ExecuteNonQuery();
+                CREATE INDEX IF NOT EXISTS idx_queries_ts ON queries(ts);
+                CREATE INDEX IF NOT EXISTS idx_queries_domain ON queries(domain);
+                CREATE INDEX IF NOT EXISTS idx_queries_client ON queries(client);
+            ";
+            cmd.ExecuteNonQuery();
+        });
     }
 
     public void Enqueue(DnsLogEntry entry, bool anonymizeIps = false, bool redactDomains = false)

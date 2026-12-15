@@ -11,7 +11,38 @@ public enum PacketProtocol
     IcmpV6 = 4,
     Dns = 5,
     Tls = 6,
-    Http = 7
+    Http = 7,
+    Smb = 8,
+    Sql = 9,
+    Rtp = 10
+}
+
+public static class PacketProtocolExtensions
+{
+    public static bool IsTcpFamily(this PacketProtocol proto) =>
+        proto is PacketProtocol.Tcp or PacketProtocol.Tls or PacketProtocol.Http or PacketProtocol.Smb or PacketProtocol.Sql;
+
+    public static bool IsUdpFamily(this PacketProtocol proto) =>
+        proto is PacketProtocol.Udp or PacketProtocol.Dns or PacketProtocol.Rtp;
+
+    public static bool MatchesFilter(this PacketProtocol proto, string? filterTag)
+    {
+        if (string.IsNullOrEmpty(filterTag) || string.Equals(filterTag, "ALL", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        return filterTag.ToUpperInvariant() switch
+        {
+            "TLS" => proto == PacketProtocol.Tls,
+            "DNS" => proto == PacketProtocol.Dns,
+            "HTTP" => proto == PacketProtocol.Http,
+            "SMB" => proto == PacketProtocol.Smb,
+            "SQL" => proto == PacketProtocol.Sql,
+            "RTP" => proto == PacketProtocol.Rtp,
+            "TCP" => proto.IsTcpFamily(),
+            "UDP" => proto.IsUdpFamily(),
+            _ => true
+        };
+    }
 }
 
 public sealed class CapturedPacket
@@ -34,6 +65,11 @@ public sealed class CapturedPacket
     public string? HostOrSni { get; init; }
     public string Info { get; init; } = "";
     public string TcpFlags { get; init; } = "";
+    public uint TcpSequenceNumber { get; init; }
+    public uint TcpAckNumber { get; init; }
+    public ushort TcpWindowSize { get; init; }
+    public int? TcpWindowScaleShift { get; init; }
+    public int? TcpMss { get; init; }
     public int? ProcessId { get; set; }
     public string? ProcessName { get; set; }
     public string ProcessDisplay => ProcessId.HasValue 

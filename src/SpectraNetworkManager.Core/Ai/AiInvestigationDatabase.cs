@@ -10,7 +10,7 @@ public sealed class AiInvestigationDatabase : IDisposable
         WriteIndented = false
     };
 
-    private readonly string _dbPath;
+    private string _dbPath;
 
     public AiInvestigationDatabase(string? dbPath = null)
     {
@@ -26,35 +26,35 @@ public sealed class AiInvestigationDatabase : IDisposable
 
     private void InitializeDatabase()
     {
-        using var conn = new SqliteConnection($"Data Source={_dbPath}");
-        conn.Open();
+        _dbPath = SqliteDatabaseBootstrap.OpenAndInitializeWithRecovery(_dbPath, conn =>
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"
+                PRAGMA journal_mode=WAL;
+                PRAGMA synchronous=NORMAL;
 
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = @"
-            PRAGMA journal_mode=WAL;
-            PRAGMA synchronous=NORMAL;
-
-            CREATE TABLE IF NOT EXISTS investigations (
-                id TEXT PRIMARY KEY,
-                timestamp INTEGER NOT NULL,
-                target_type TEXT NOT NULL,
-                target_identifier TEXT NOT NULL,
-                pid INTEGER,
-                process_name TEXT NOT NULL,
-                verification_level TEXT NOT NULL,
-                verdict TEXT NOT NULL,
-                risk_score INTEGER NOT NULL,
-                executive_summary TEXT NOT NULL,
-                recommendation TEXT NOT NULL,
-                is_ai_generated INTEGER NOT NULL,
-                model_used TEXT NOT NULL,
-                evidence_json TEXT,
-                report_json TEXT NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS idx_inv_timestamp ON investigations(timestamp DESC);
-            CREATE INDEX IF NOT EXISTS idx_inv_target ON investigations(target_identifier);
-        ";
-        cmd.ExecuteNonQuery();
+                CREATE TABLE IF NOT EXISTS investigations (
+                    id TEXT PRIMARY KEY,
+                    timestamp INTEGER NOT NULL,
+                    target_type TEXT NOT NULL,
+                    target_identifier TEXT NOT NULL,
+                    pid INTEGER,
+                    process_name TEXT NOT NULL,
+                    verification_level TEXT NOT NULL,
+                    verdict TEXT NOT NULL,
+                    risk_score INTEGER NOT NULL,
+                    executive_summary TEXT NOT NULL,
+                    recommendation TEXT NOT NULL,
+                    is_ai_generated INTEGER NOT NULL,
+                    model_used TEXT NOT NULL,
+                    evidence_json TEXT,
+                    report_json TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_inv_timestamp ON investigations(timestamp DESC);
+                CREATE INDEX IF NOT EXISTS idx_inv_target ON investigations(target_identifier);
+            ";
+            cmd.ExecuteNonQuery();
+        });
     }
 
     public async Task SaveInvestigationAsync(InvestigationReport report)

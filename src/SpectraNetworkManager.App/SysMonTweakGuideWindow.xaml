@@ -1,0 +1,186 @@
+<Window x:Class="SpectraNetworkManager.Ui.SysMonTweakGuideWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="SysMon Tweak &amp; VRAM Optimization Guide" Width="690" Height="640" MinWidth="620" MinHeight="520"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Icon="app.ico"
+        Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="Segoe UI">
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <StackPanel Grid.Row="0" Margin="0,0,0,12">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="📖 SYSMON TWEAK &amp; VRAM OPTIMIZATION GUIDE" FontSize="16" FontWeight="Bold" FontFamily="Bahnschrift" Foreground="{StaticResource Cyan}"/>
+                <TextBlock Text="  //  discord, chromium &amp; windows memory" FontSize="11" Foreground="{StaticResource Magenta}" VerticalAlignment="Bottom" Margin="0,0,0,2"/>
+            </StackPanel>
+            <TextBlock Text="Practical settings to eliminate wasted GPU VRAM and bloated background RAM without disabling essential features."
+                       FontSize="11" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+        </StackPanel>
+
+        <!-- Content Tabs -->
+        <TabControl x:Name="GuideTabControl" Grid.Row="1" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1">
+            <!-- Tab 1: Discord VRAM & RAM Diet -->
+            <TabItem x:Name="DiscordTab" Header="🎮 Discord VRAM &amp; RAM Diet">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12">
+                    <StackPanel>
+                        <!-- Why Discord uses ~1 GB VRAM -->
+                        <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Magenta}" BorderThickness="1" CornerRadius="4" Padding="10,8" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="❓ WHY DOES DISCORD USE ~1 GB VRAM / RAM JUST FOR VOICE CHAT?" FontWeight="Bold" FontSize="11.5" Foreground="{StaticResource Magenta}"/>
+                                <TextBlock Text="Discord runs on Electron (an embedded Chromium web browser). Even when nobody is streaming, Chromium's GPU process caches decoded server icons, animated emojis, stickers, UI blur shaders, and D3D11 shared texture surfaces into VRAM — while pre-loading video codecs and DirectX in-game overlay hooks in the background."
+                                           FontSize="11" Foreground="{StaticResource Text}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Section Header -->
+                        <TextBlock Text="HOW TO CUT DISCORD'S VRAM &amp; RAM FOOTPRINT RIGHT DOWN:" FontSize="11.5" FontWeight="Bold" Foreground="{StaticResource Green}" FontFamily="Bahnschrift" Margin="0,2,0,8"/>
+
+                        <!-- Step 1 -->
+                        <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Green}" BorderThickness="1" CornerRadius="4" Padding="10,8" Margin="0,0,0,8">
+                            <StackPanel>
+                                <TextBlock Text="1. Disable UI Hardware Acceleration (Biggest VRAM Saver)" FontWeight="Bold" FontSize="12" Foreground="{StaticResource Green}"/>
+                                <Border Background="{StaticResource Line}" CornerRadius="3" Padding="8,5" Margin="0,5,0,5">
+                                    <TextBlock Text="In Discord: User Settings ⚙️ → System → General → Enable Hardware Acceleration → OFF (Discord will restart)"
+                                               FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Cyan}" TextWrapping="Wrap" FontFamily="Consolas"/>
+                                </Border>
+                                <TextBlock Text="Forces Discord's UI onto a lightweight software layer instead of holding persistent GPU DirectX framebuffers — typically frees hundreds of MB of VRAM while staying buttery smooth for voice chat."
+                                           FontSize="11" Foreground="{StaticResource Text}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Step 2 -->
+                        <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10,8" Margin="0,0,0,8">
+                            <StackPanel>
+                                <TextBlock Text="2. Disable the In-Game Overlay" FontWeight="Bold" FontSize="12" Foreground="{StaticResource Cyan}"/>
+                                <Border Background="{StaticResource Line}" CornerRadius="3" Padding="8,5" Margin="0,5,0,5">
+                                    <TextBlock Text="User Settings ⚙️ → Game Overlay → Enable in-game overlay → OFF"
+                                               FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Cyan}" TextWrapping="Wrap" FontFamily="Consolas"/>
+                                </Border>
+                                <TextBlock Text="Stops Discord from hooking DirectX/Vulkan buffers across your system and games."
+                                           FontSize="11" Foreground="{StaticResource Text}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Step 3 -->
+                        <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10,8" Margin="0,0,0,8">
+                            <StackPanel>
+                                <TextBlock Text="3. Video Hardware Codec Toggles (Optional — Client Dependent)" FontWeight="Bold" FontSize="12" Foreground="{StaticResource Cyan}"/>
+                                <Border Background="{StaticResource Line}" CornerRadius="3" Padding="8,5" Margin="0,5,0,5">
+                                    <TextBlock Text="User Settings ⚙️ → Voice &amp; Video → Video tab (if listed: OpenH264 / H.264 / AV1 Hardware Acceleration → OFF)"
+                                               FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Cyan}" TextWrapping="Wrap" FontFamily="Consolas"/>
+                                </Border>
+                                <TextBlock Text="Recent Discord desktop updates streamlined/removed manual H.264 &amp; AV1 toggles on most builds. If they aren't shown in your Video tab, turning OFF 'Enable Hardware Acceleration' in System → General already handles the main GPU pipeline."
+                                           FontSize="11" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Step 4 -->
+                        <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10,8" Margin="0,0,0,8">
+                            <StackPanel>
+                                <TextBlock Text="4. Stop Background Animated Textures" FontWeight="Bold" FontSize="12" Foreground="{StaticResource Cyan}"/>
+                                <Border Background="{StaticResource Line}" CornerRadius="3" Padding="8,5" Margin="0,5,0,5">
+                                    <TextBlock Text="User Settings ⚙️ → Accessibility → disable Automatically play GIFs when Discord is focused &amp; Play animated emoji, and set Stickers to 'On Interaction'"
+                                               FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Cyan}" TextWrapping="Wrap" FontFamily="Consolas"/>
+                                </Border>
+                                <TextBlock Text="Prevents Chromium from decoding dozens of looping animated textures into GPU memory while scrolling or idling."
+                                           FontSize="11" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Step 5 -->
+                        <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Amber}" BorderThickness="1" CornerRadius="4" Padding="10,8">
+                            <StackPanel>
+                                <TextBlock Text="5. Minimize Discord to System Tray or Trim Live Working Sets" FontWeight="Bold" FontSize="12" Foreground="{StaticResource Amber}"/>
+                                <TextBlock Text="Ensure 'System → General → Minimize Discord to System Tray' is ON, then click (X) to hide the window to tray so Windows &amp; Chromium discard visible window backbuffers. Click '🧹 Trim All Instances' in SysMon's Process Inspector anytime to flush idle cached pages immediately."
+                                           FontSize="11" Foreground="{StaticResource Text}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- Tab 2: Browsers & Electron Apps -->
+            <TabItem x:Name="BrowserTab" Header="🌐 Browsers &amp; Electron Apps">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12">
+                    <StackPanel>
+                        <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Cyan}" BorderThickness="1" CornerRadius="4" Padding="10,8" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="CHROME, EDGE, BRAVE, STEAM &amp; SPOTIFY" FontWeight="Bold" FontSize="12" Foreground="{StaticResource Cyan}"/>
+                                <TextBlock Text="Chromium-based browsers and apps split into multiple processes (Browser, GPU Process, Utility/Network, and per-tab Renderers). Each GPU process caches WebGL/D3D11 surfaces and compiled shaders in VRAM."
+                                           FontSize="11" Foreground="{StaticResource Text}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10,8" Margin="0,0,0,8">
+                            <StackPanel>
+                                <TextBlock Text="• Enable Sleeping / Memory Saver Tabs" FontWeight="Bold" FontSize="11.5" Foreground="{StaticResource Green}"/>
+                                <TextBlock Text="Chrome: Settings → Performance → Turn ON 'Memory Saver'. Edge: Settings → System and performance → Turn ON 'Save resources with sleeping tabs'. Puts background tabs to sleep automatically."
+                                           FontSize="11" Foreground="{StaticResource Text}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10,8" Margin="0,0,0,8">
+                            <StackPanel>
+                                <TextBlock Text="• Turn Off Graphics Acceleration in Tray Clients (Steam, Spotify, Slack)" FontWeight="Bold" FontSize="11.5" Foreground="{StaticResource Cyan}"/>
+                                <TextBlock Text="Steam: Settings → Interface → uncheck 'Enable GPU accelerated rendering in web views'. Spotify: Menu → View → Hardware Acceleration → OFF."
+                                           FontSize="11" Foreground="{StaticResource Text}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10,8">
+                            <StackPanel>
+                                <TextBlock Text="• One-Click Working Set Reclaim in SysMon" FontWeight="Bold" FontSize="11.5" Foreground="{StaticResource Magenta}"/>
+                                <TextBlock Text="Check 'Group Apps (Sum Workers)' in SysMon's RAM column to see the true combined total of multi-process apps, then click '🧹 Trim All Instances' or '🎮 Reclaim GPU VRAM' at any time without losing your tabs."
+                                           FontSize="11" Foreground="{StaticResource Text}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- Tab 3: Windows DWM & Memory Engine -->
+            <TabItem x:Name="WindowsTab" Header="🧠 Windows DWM &amp; Memory Engine">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12">
+                    <StackPanel>
+                        <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Green}" BorderThickness="1" CornerRadius="4" Padding="10,8" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="🖥️ WHY WINDOWS USES ~1.5–2 GB BASELINE VRAM (DWM)" FontWeight="Bold" FontSize="12" Foreground="{StaticResource Green}"/>
+                                <TextBlock Text="Windows Desktop Window Manager (dwm.exe) composites your desktop Wallpaper, Acrylic/Mica blur effects, multiple monitors, and hardware-accelerated app windows in GPU VRAM so resizing and Alt+Tab feel instant. High refresh rate (144Hz+) and 1440p/4K displays naturally increase DWM's framebuffer footprint."
+                                           FontSize="11" Foreground="{StaticResource Text}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Amber}" BorderThickness="1" CornerRadius="4" Padding="10,8" Margin="0,0,0,8">
+                            <StackPanel>
+                                <TextBlock Text="⚙️ WINDOWS MEMORY ENGINE TWEAKS (BOTTOM BAR)" FontWeight="Bold" FontSize="11.5" Foreground="{StaticResource Amber}"/>
+                                <TextBlock Text="• AlwaysUnloadDLL: Forces Windows Explorer to immediately unload closed app DLL libraries instead of caching them.&#10;• DisablePagingExecutive: Keeps Windows kernel &amp; drivers locked in fast physical RAM (recommended for 16 GB+ PCs).&#10;• LargeSystemCache: Leave unchecked (0) for gaming &amp; desktop responsiveness; checked (1) favors large file servers.&#10;• ClearPageFileAtShutdown: Securely zeroes pagefile.sys on reboot (adds a few seconds to shutdown)."
+                                           FontSize="11" Foreground="{StaticResource Text}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10,8">
+                            <StackPanel>
+                                <TextBlock Text="🌪️ FLUSH STANDBY CACHE VS TRIM WORKING SETS" FontWeight="Bold" FontSize="11.5" Foreground="{StaticResource Cyan}"/>
+                                <TextBlock Text="Windows keeps closed apps in 'Standby Cache' (amber badge) so they reopen faster. If standby cache grows too huge during long sessions or AI/gaming workloads, click '🌪️ Flush Standby Cache' to convert stale standby pages cleanly back into Free RAM without touching active apps."
+                                           FontSize="11" Foreground="{StaticResource Text}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+
+        <!-- Footer -->
+        <DockPanel Grid.Row="2" Margin="0,12,0,0" LastChildFill="False">
+            <Button x:Name="CopyDiscordStepsButton" Content="📋 Copy Discord Steps" Padding="12,5" FontSize="11" FontWeight="SemiBold"
+                    Foreground="{StaticResource Cyan}" DockPanel.Dock="Left" Click="OnCopyDiscordStepsClick"/>
+            <TextBlock x:Name="CopyStatusText" Text="" FontSize="11" Foreground="{StaticResource Green}" VerticalAlignment="Center" Margin="10,0,0,0"/>
+            <Button Content="Close" Width="90" Padding="10,5" FontWeight="SemiBold" DockPanel.Dock="Right" IsDefault="True" IsCancel="True" Click="OnCloseClick"/>
+        </DockPanel>
+    </Grid>
+</Window>

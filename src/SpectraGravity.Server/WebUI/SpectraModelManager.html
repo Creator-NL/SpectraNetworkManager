@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SPECTRA — Model Manager</title>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;600;700;900&family=Rajdhani:wght@300;400;600;700&family=Roboto+Mono:wght@300;400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./SpectraModelManager.css">
+</head>
+<body>
+
+<!-- ═══ BOOT OVERLAY ═══ -->
+<div id="bootOverlay">
+  <canvas id="bootCanvas"></canvas>
+  <div class="boot-sequence">
+    <div class="boot-logo" id="bootLogo">SPECTRA</div>
+    <div class="boot-line" style="animation-delay:0.4s">■ NEURAL MODEL REGISTRY INITIALIZING...</div>
+    <div class="boot-line" style="animation-delay:0.8s">■ SPECTRA SUITE BRIDGE... <span class="ok">OK</span></div>
+    <div class="boot-line" style="animation-delay:1.2s">■ LOCAL STORAGE SCAN... <span class="ok">OK</span></div>
+    <div class="boot-line" style="animation-delay:1.6s">■ HUGGINGFACE LINK... <span class="live">LIVE</span></div>
+    <div class="boot-bar-wrap" style="animation-delay:2.0s">
+      <div class="boot-bar-fill" id="bootBarFill"></div>
+    </div>
+    <div class="boot-status" id="bootStatus" style="animation-delay:2.2s">VERIFYING NEURAL CORE</div>
+  </div>
+</div>
+
+<!-- ═══ MAIN UI ═══ -->
+<div id="mainUI" class="hidden">
+
+  <!-- ── Top bar ── -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="logo-cluster">
+        <span class="logo-text">SPECTRA</span>
+        <span class="logo-sub">NEURAL INTERFACE // MODEL MANAGER</span>
+      </div>
+      <div class="status-cluster">
+        <div class="status-pill active" id="statusPill">
+          <span class="status-dot"></span>
+          <span class="status-label" id="statusLabel">REGISTRY LINK LIVE</span>
+        </div>
+        <div class="ue-badge">SPECTRA CORE</div>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <div class="sys-clock" id="sysClock">00:00:00</div>
+      <button class="icon-btn danger" onclick="closeWidget()" title="Close Manager">✕</button>
+    </div>
+  </header>
+
+  <!-- ── Main grid ── -->
+  <main class="main-grid">
+
+    <!-- ══ LEFT COLUMN ══ -->
+    <div class="col col-left">
+      
+      <!-- Local Models -->
+      <div class="panel" data-label="STORAGE">
+        <div class="panel-header">
+          <span class="panel-title">LOCAL NEURAL CORES</span>
+          <span class="panel-badge">CONTENT/LLM</span>
+        </div>
+        <div class="panel-body">
+          <div class="local-models-list" id="localModelsList">
+            <!-- Populated dynamically -->
+            <div class="empty-state">SCANNING STORAGE...</div>
+          </div>
+        </div>
+      </div>
+      
+    </div>
+
+    <!-- ══ CENTER COLUMN ══ -->
+    <div class="col col-center">
+      
+      <!-- Preset Models -->
+      <div class="panel" data-label="PRESETS">
+        <div class="panel-header">
+          <span class="panel-title">LLM CORES</span>
+          <button class="panel-btn" onclick="refreshPresets()">⟳ REFRESH</button>
+        </div>
+        <div class="panel-body">
+          <div class="preset-models-list" id="presetModelsList">
+            <!-- Populated via JS -->
+          </div>
+        </div>
+      </div>
+
+      <!-- Multimodal Modules -->
+      <div class="panel" data-label="PRESETS" style="margin-top: 14px;">
+        <div class="panel-header">
+          <span class="panel-title">MULTIMODAL MODULES</span>
+        </div>
+        <div class="panel-body">
+          <div class="preset-models-list" id="moduleModelsList">
+            <!-- Populated via JS -->
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- ══ RIGHT COLUMN ══ -->
+    <div class="col col-right">
+
+      <!-- Custom Download -->
+      <div class="panel" data-label="DOWNLOAD">
+        <div class="panel-header">
+          <span class="panel-title">CUSTOM INGESTION</span>
+        </div>
+        <div class="panel-body">
+          <div class="field-label">GGUF DIRECT URL</div>
+          <input type="text" id="customUrl" class="neon-input full" placeholder="https://huggingface.co/.../model.gguf">
+          
+          <div class="field-label" style="margin-top:12px;">SAVE AS FILENAME (OPTIONAL)</div>
+          <input type="text" id="customFilename" class="neon-input full" placeholder="model_q4.gguf">
+          
+          <button class="commit-btn primary full-width" style="margin-top:16px;" onclick="startCustomDownload()">
+            <span>⬇ INITIATE DOWNLOAD</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- active Downloads -->
+      <div class="panel" data-label="NETWORK">
+        <div class="panel-header">
+          <span class="panel-title">ACTIVE TRANSFERS</span>
+          <div class="live-dot" id="transferDot" style="display:none;"></div>
+        </div>
+        <div class="panel-body">
+          <div class="active-downloads" id="activeDownloads">
+             <div class="empty-state" id="noDownloadsState">NO ACTIVE TRANSFERS</div>
+          </div>
+          
+          <div class="log-stream" id="logStream" style="margin-top: 16px; height: 120px;">
+            <div class="log-line">[00:00:00] <span class="ok">SYS</span> Model Manager initialized</div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+  </main>
+
+  <!-- ── Footer bar ── -->
+  <footer class="commit-bar">
+    <div class="commit-left">
+      <div class="changes-indicator" id="diskSpaceIndicator">
+        <span class="changes-dot" style="background:var(--cyan); box-shadow:0 0 8px var(--cyan);"></span>
+        <span id="diskSpaceText">STORAGE LINK ACTIVE</span>
+      </div>
+    </div>
+    <div class="commit-right">
+      <button class="commit-btn secondary" onclick="rescanModels()">◈ RESCAN LOCAL</button>
+      <button class="commit-btn primary" onclick="closeWidget()">
+        <span>✓ DONE</span>
+      </button>
+    </div>
+  </footer>
+
+</div><!-- /mainUI -->
+
+<!-- Tooltip -->
+<div id="tooltip" class="tooltip"></div>
+
+<script src="./SpectraModelManager.js?v=4"></script>
+</body>
+</html>

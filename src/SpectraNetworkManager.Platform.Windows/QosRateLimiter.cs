@@ -11,21 +11,33 @@ public sealed record QosLimitEntry(
     string ProgramName,
     long ThrottleRateBitsPerSec,
     string PolicyName,
-    DateTime SetAtUtc)
+    DateTime SetAtUtc,
+    long DownloadThrottleRateBitsPerSec = 0)
 {
-    public string RateDisplay => ThrottleRateBitsPerSec switch
+    public long UploadThrottleRateBitsPerSec => ThrottleRateBitsPerSec;
+
+    public bool HasAnyLimit => ThrottleRateBitsPerSec > 0 || DownloadThrottleRateBitsPerSec > 0;
+
+    public string RateDisplay => FormatRate(ThrottleRateBitsPerSec);
+
+    public string UploadRateDisplay => FormatRate(ThrottleRateBitsPerSec);
+
+    public string DownloadRateDisplay => FormatRate(DownloadThrottleRateBitsPerSec);
+
+    public static string FormatRate(long bitsPerSec) => bitsPerSec switch
     {
-        >= 1_000_000_000 => $"{ThrottleRateBitsPerSec / 1_000_000_000.0:F1} Gbps",
-        >= 1_000_000 => $"{ThrottleRateBitsPerSec / 1_000_000.0:F1} Mbps",
-        >= 1_000 => $"{ThrottleRateBitsPerSec / 1_000.0:F0} Kbps",
-        _ => $"{ThrottleRateBitsPerSec} bps"
+        <= 0 => "Unrestricted",
+        >= 1_000_000_000 => $"{bitsPerSec / 1_000_000_000.0:F1} Gbps",
+        >= 1_000_000 => $"{bitsPerSec / 1_000_000.0:F1} Mbps ({bitsPerSec / 8_000_000.0:F2} MB/s)",
+        >= 1_000 => $"{bitsPerSec / 1_000.0:F0} Kbps ({bitsPerSec / 8_000.0:F0} KB/s)",
+        _ => $"{bitsPerSec} bps"
     };
 }
 
 public static class QosRateLimiter
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
-    private static readonly string StorePath = Path.Combine(
+    private static readonly string DefaultStorePath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "SpectraNetworkManager",
         "qos-limits.json");
@@ -39,25 +51,83 @@ public static class QosRateLimiter
         return $"Spectra_QoS_{name}_{hex}";
     }
 
-    public static async Task<bool> SetLimitAsync(string exePath, long bitsPerSec, CancellationToken ct = default)
+    public static QosLimitEntry? GetEntry(string exePath, string? customStorePath = null)
+    {
+        if (string.IsNullOrWhiteSpace(exePath)) return null;
+        return LoadStore(customStorePath)
+            .FirstOrDefault(x => string.Equals(x.ExePath, exePath, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public static Task<bool> SetLimitAsync(string exePath, long uploadBitsPerSec, CancellationToken ct = default) =>
+        SetUploadLimitAsync(exePath, uploadBitsPerSec, customStorePath: null, ct);
+
+    public static async Task<bool> SetUploadLimitAsync(
+        string exePath,
+        long uploadBitsPerSec,
+        string? customStorePath = null,
+        CancellationToken ct = default)
     {
         string policyName = GeneratePolicyName(exePath);
         string exeName = Path.GetFileName(exePath);
 
-        await RemoveLimitAsync(exePath, ct).ConfigureAwait(false);
+        string removeScript = $"try {{ Remove-NetQosPolicy -Name '{policyName}' -Confirm:$false -ErrorAction SilentlyContinue }} catch {{ }}";
+        await RunPowerShellAsync(removeScript, ct).ConfigureAwait(false);
 
-        if (bitsPerSec <= 0) return true;
+        if (uploadBitsPerSec > 0)
+        {
+            string script =
+                $"try {{ New-NetQosPolicy -Name '{policyName}' -AppPathNameMatchCondition '{exeName}' -ThrottleRateActionBitsPerSecond {uploadBitsPerSec} -ErrorAction Stop | Out-Null; $true }} catch {{ Write-Error $_; $false }}";
+            await RunPowerShellAsync(script, ct).ConfigureAwait(false);
+        }
 
-        string script =
-            $"try {{ New-NetQosPolicy -Name '{policyName}' -AppPathNameMatchCondition '{exeName}' -ThrottleRateActionBitsPerSecond {bitsPerSec} -ErrorAction Stop | Out-Null; $true }} catch {{ Write-Error $_; $false }}";
+        UpsertStoreEntry(
+            exePath,
+            uploadBitsPerSec: Math.Max(0L, uploadBitsPerSec),
+            downloadBitsPerSec: null,
+            customStorePath: customStorePath);
 
-        await RunPowerShellAsync(script, ct).ConfigureAwait(false);
-
-        var list = LoadStore();
-        list.RemoveAll(x => string.Equals(x.ExePath, exePath, StringComparison.OrdinalIgnoreCase));
-        list.Add(new QosLimitEntry(exePath, exeName, bitsPerSec, policyName, DateTime.UtcNow));
-        SaveStore(list);
         return true;
+    }
+
+    public static void SetDownloadLimitInStore(
+        string exePath,
+        long downloadBitsPerSec,
+        string? customStorePath = null)
+    {
+        UpsertStoreEntry(
+            exePath,
+            uploadBitsPerSec: null,
+            downloadBitsPerSec: Math.Max(0L, downloadBitsPerSec),
+            customStorePath: customStorePath);
+    }
+
+    public static void UpsertStoreEntry(
+        string exePath,
+        long? uploadBitsPerSec,
+        long? downloadBitsPerSec,
+        string? customStorePath = null)
+    {
+        string exeName = Path.GetFileName(exePath);
+        string policyName = GeneratePolicyName(exePath);
+        var list = LoadStore(customStorePath);
+        var existing = list.FirstOrDefault(x => string.Equals(x.ExePath, exePath, StringComparison.OrdinalIgnoreCase));
+
+        long finalUpload = uploadBitsPerSec ?? existing?.ThrottleRateBitsPerSec ?? 0L;
+        long finalDownload = downloadBitsPerSec ?? existing?.DownloadThrottleRateBitsPerSec ?? 0L;
+
+        list.RemoveAll(x => string.Equals(x.ExePath, exePath, StringComparison.OrdinalIgnoreCase));
+        if (finalUpload > 0 || finalDownload > 0)
+        {
+            list.Add(new QosLimitEntry(
+                exePath,
+                exeName,
+                finalUpload,
+                policyName,
+                DateTime.UtcNow,
+                finalDownload));
+        }
+
+        SaveStore(list, customStorePath);
     }
 
     public static async Task<bool> RemoveLimitAsync(string exePath, CancellationToken ct = default)
@@ -103,13 +173,14 @@ public static class QosRateLimiter
         return applied;
     }
 
-    public static List<QosLimitEntry> LoadStore()
+    public static List<QosLimitEntry> LoadStore(string? customStorePath = null)
     {
+        string path = customStorePath ?? DefaultStorePath;
         try
         {
-            if (File.Exists(StorePath))
+            if (File.Exists(path))
             {
-                string json = File.ReadAllText(StorePath);
+                string json = File.ReadAllText(path);
                 return JsonSerializer.Deserialize<List<QosLimitEntry>>(json) ?? new List<QosLimitEntry>();
             }
         }
@@ -117,13 +188,14 @@ public static class QosRateLimiter
         return new List<QosLimitEntry>();
     }
 
-    private static void SaveStore(List<QosLimitEntry> entries)
+    private static void SaveStore(List<QosLimitEntry> entries, string? customStorePath = null)
     {
+        string path = customStorePath ?? DefaultStorePath;
         try
         {
-            string? dir = Path.GetDirectoryName(StorePath);
+            string? dir = Path.GetDirectoryName(path);
             if (dir != null && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
-            File.WriteAllText(StorePath, JsonSerializer.Serialize(entries, JsonOptions));
+            File.WriteAllText(path, JsonSerializer.Serialize(entries, JsonOptions));
         }
         catch { }
     }

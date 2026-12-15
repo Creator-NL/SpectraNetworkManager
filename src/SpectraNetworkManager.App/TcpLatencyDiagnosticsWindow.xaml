@@ -1,0 +1,179 @@
+<Window x:Class="SpectraNetworkManager.Ui.TcpLatencyDiagnosticsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="SpectraNetworkManager — Interactive Latency, Window Scaling &amp; SYN→FIN Ladder Diagnostics"
+        Width="1220" Height="790" MinWidth="920" MinHeight="600"
+        WindowStartupLocation="CenterOwner"
+        Icon="app.ico"
+        Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="Segoe UI">
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="175"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Row 0: Header & Controls -->
+        <DockPanel Grid.Row="0" Margin="0,0,0,8">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="FollowStreamBtn" Content="🧵 Follow TCP Stream" Padding="10,4" Margin="0,0,8,0"
+                        Foreground="{StaticResource Cyan}" Click="OnFollowSelectedFlowClick"
+                        ToolTip="Open bidirectional payload viewer for the currently selected TCP flow."/>
+                <Button x:Name="RefreshBtn" Content="🔄 Refresh Buffer" Padding="10,4" FontWeight="SemiBold"
+                        Foreground="{StaticResource Green}" Click="OnRefreshClick"
+                        ToolTip="Re-analyze all captured TCP/TLS/HTTP frames in the live packet buffer."/>
+            </StackPanel>
+
+            <StackPanel>
+                <TextBlock Text="📈 INTERACTIVE TRAFFIC &amp; LATENCY DIAGNOSTICS" FontSize="15" FontWeight="Bold" FontFamily="Bahnschrift" Foreground="{StaticResource Cyan}"/>
+                <TextBlock x:Name="HeaderSubtitleText" Text="Per-process TCP Round-Trip Time (RTT), RFC 7323 Window Scaling / Buffer Bloat analysis, and SYN→FIN Ladder Diagrams."
+                           FontSize="11.5" Foreground="{StaticResource Muted}" Margin="0,2,0,0"/>
+            </StackPanel>
+        </DockPanel>
+
+        <!-- Row 1: Process / Flow Selector & Diagnostics Strip -->
+        <Border Grid.Row="1" Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10,7" Margin="0,0,0,8">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <WrapPanel Grid.Row="0" VerticalAlignment="Center" Margin="0,0,0,6">
+                    <TextBlock Text="Process:" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="11.5"/>
+                    <ComboBox x:Name="ProcessFilterCombo" Width="215" Height="26" FontSize="11.5" Margin="0,0,14,0" SelectionChanged="OnProcessComboChanged"/>
+
+                    <TextBlock Text="TCP Flow:" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="11.5"/>
+                    <ComboBox x:Name="FlowSelectorCombo" Width="460" Height="26" FontFamily="Consolas" FontSize="11.5" Margin="0,0,12,0" SelectionChanged="OnFlowComboChanged"/>
+
+                    <Border x:Name="BloatVerdictBadge" Background="{StaticResource Panel}" BorderBrush="{StaticResource Cyan}" BorderThickness="1" CornerRadius="3" Padding="8,3">
+                        <TextBlock x:Name="BloatVerdictText" Text="⚪ NO FLOW SELECTED" FontSize="11" FontWeight="Bold" Foreground="{StaticResource Cyan}"/>
+                    </Border>
+                </WrapPanel>
+
+                <WrapPanel Grid.Row="1" VerticalAlignment="Center">
+                    <TextBlock x:Name="RttStatsSummaryText" Text="RTT: -- ms min | -- ms avg | -- ms p95 | -- ms max | Jitter: -- ms"
+                               FontFamily="Consolas" FontSize="11.5" Foreground="{StaticResource Cyan}" Margin="0,0,18,0"/>
+                    <TextBlock x:Name="WindowStatsSummaryText" Text="Win Scale: Client -- / Server -- | MSS: -- | Retrans: 0 | Zero-Win: 0"
+                               FontFamily="Consolas" FontSize="11.5" Foreground="{StaticResource Amber}"/>
+                </WrapPanel>
+            </Grid>
+        </Border>
+
+        <!-- Row 2: Per-Process Latency & Bloat Table -->
+        <DockPanel Grid.Row="2" Margin="0,0,0,8">
+            <TextBlock DockPanel.Dock="Top" Text="PER-PROCESS LATENCY, RETRANSMISSION &amp; BUFFER BLOAT SUMMARY (Click a row to filter flows)"
+                       FontSize="10.5" FontWeight="Bold" Foreground="{StaticResource Muted}" FontFamily="Bahnschrift" Margin="0,0,0,4"/>
+            <DataGrid x:Name="ProcessLatencyGrid" ItemsSource="{Binding ProcessRows}" SelectionMode="Single" SelectionChanged="OnProcessGridSelectionChanged">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="HEALTH / VERDICT" Binding="{Binding BufferBloatVerdict, Mode=OneWay}" Width="165" FontWeight="Bold" Foreground="{StaticResource Amber}"/>
+                    <DataGridTextColumn Header="PROCESS" Binding="{Binding ProcessDisplay, Mode=OneWay}" Width="175" Foreground="{StaticResource Cyan}" FontWeight="SemiBold"/>
+                    <DataGridTextColumn Header="FLOWS" Binding="{Binding FlowCount, Mode=OneWay}" Width="60"/>
+                    <DataGridTextColumn Header="PKTS" Binding="{Binding PacketCount, Mode=OneWay}" Width="60"/>
+                    <DataGridTextColumn Header="AVG RTT" Binding="{Binding AvgRttDisplay, Mode=OneWay}" Width="85" FontFamily="Consolas"/>
+                    <DataGridTextColumn Header="P95 RTT" Binding="{Binding P95RttDisplay, Mode=OneWay}" Width="85" FontFamily="Consolas"/>
+                    <DataGridTextColumn Header="MAX RTT" Binding="{Binding MaxRttDisplay, Mode=OneWay}" Width="85" FontFamily="Consolas"/>
+                    <DataGridTextColumn Header="JITTER" Binding="{Binding JitterDisplay, Mode=OneWay}" Width="80" FontFamily="Consolas"/>
+                    <DataGridTextColumn Header="RETRANS" Binding="{Binding Retransmissions, Mode=OneWay}" Width="75" Foreground="{StaticResource Magenta}"/>
+                    <DataGridTextColumn Header="ZERO-WIN" Binding="{Binding ZeroWindowEvents, Mode=OneWay}" Width="80" Foreground="{StaticResource Red}"/>
+                    <DataGridTextColumn Header="SCALED WIN RANGE" Binding="{Binding WindowRangeDisplay, Mode=OneWay}" Width="*" FontFamily="Consolas"/>
+                </DataGrid.Columns>
+            </DataGrid>
+        </DockPanel>
+
+        <!-- Row 3: Graph Mode Switcher -->
+        <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,0,0,8">
+            <RadioButton x:Name="TabGraphs" Content="📈 RTT Latency &amp; Window Scaling Charts" GroupName="diagView" IsChecked="True"
+                         Margin="0,0,18,0" FontWeight="SemiBold" Checked="OnDiagViewChanged"/>
+            <RadioButton x:Name="TabLadder" Content="🪜 Interactive SYN → FIN Ladder Sequence Diagram" GroupName="diagView"
+                         Margin="0,0,18,0" FontWeight="SemiBold" Checked="OnDiagViewChanged"/>
+        </StackPanel>
+
+        <!-- Row 4A: Dual Stacked Time-Series Graphs (RTT + Window Scaling / Buffer Bloat) -->
+        <Grid x:Name="ChartsPanel" Grid.Row="4">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="8"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <!-- RTT Chart Card -->
+            <Border Grid.Row="0" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <TextBlock Text="● RTT Samples (ms)" Foreground="{StaticResource Cyan}" FontSize="11" Margin="0,0,12,0"/>
+                            <TextBlock Text="--- Avg / P95 Thresholds" Foreground="{StaticResource Amber}" FontSize="11"/>
+                        </StackPanel>
+                        <TextBlock Text="TCP ROUND-TRIP TIME (RTT) TIMELINE (SYN→SYN/ACK &amp; Karn-filtered Seq/ACK)" FontSize="11" FontWeight="Bold" Foreground="{StaticResource Cyan}" FontFamily="Bahnschrift"/>
+                    </DockPanel>
+                    <Grid>
+                        <Canvas x:Name="RttCanvas" Background="#0D1119" ClipToBounds="True" SizeChanged="OnCanvasSizeChanged"/>
+                        <TextBlock x:Name="RttEmptyText" Text="No correlated RTT samples in this flow yet (requires bidirectional SYN/SYN-ACK or data/ACK frames)."
+                                   Foreground="{StaticResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+                    </Grid>
+                </DockPanel>
+            </Border>
+
+            <!-- Window Scaling & Retransmission Chart Card -->
+            <Border Grid.Row="2" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <TextBlock Text="▬ Client Win" Foreground="{StaticResource Cyan}" FontSize="11" Margin="0,0,10,0"/>
+                            <TextBlock Text="▬ Server Win" Foreground="{StaticResource Magenta}" FontSize="11" Margin="0,0,10,0"/>
+                            <TextBlock Text="◆ Zero-Win / ✕ Retransmit" Foreground="{StaticResource Red}" FontSize="11"/>
+                        </StackPanel>
+                        <TextBlock Text="TCP WINDOW SCALING &amp; RETRANSMISSION / BUFFER BLOAT TIMELINE" FontSize="11" FontWeight="Bold" Foreground="{StaticResource Magenta}" FontFamily="Bahnschrift"/>
+                    </DockPanel>
+                    <Grid>
+                        <Canvas x:Name="WindowCanvas" Background="#0D1119" ClipToBounds="True" SizeChanged="OnCanvasSizeChanged"/>
+                        <TextBlock x:Name="WindowEmptyText" Text="No TCP window scaling samples available for this flow."
+                                   Foreground="{StaticResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+                    </Grid>
+                </DockPanel>
+            </Border>
+
+            <!-- Diagnosis Summary Footer -->
+            <Border Grid.Row="3" Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10,6" Margin="0,6,0,0">
+                <TextBlock x:Name="BloatDiagnosisText" FontSize="11.5" Foreground="{StaticResource Text}" TextWrapping="Wrap"
+                           Text="Select a TCP flow to analyze RTT inflation, advertised receive windows, and retransmissions."/>
+            </Border>
+        </Grid>
+
+        <!-- Row 4B: Interactive SYN -> FIN Ladder Sequence Diagram -->
+        <Grid x:Name="LadderPanel" Grid.Row="4" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <!-- Swimlane Column Header -->
+            <Border Grid.Row="0" Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="12,7" Margin="0,0,0,6">
+                <DockPanel>
+                    <TextBlock x:Name="LadderClientHeader" DockPanel.Dock="Left" Text="CLIENT" FontWeight="Bold" FontFamily="Consolas" Foreground="{StaticResource Cyan}" FontSize="12"/>
+                    <TextBlock x:Name="LadderServerHeader" DockPanel.Dock="Right" Text="SERVER" FontWeight="Bold" FontFamily="Consolas" Foreground="{StaticResource Magenta}" FontSize="12"/>
+                    <TextBlock Text="Click any sequence arrow below to inspect Seq / Ack / Window / ΔRTT frame details"
+                               HorizontalAlignment="Center" Foreground="{StaticResource Muted}" FontSize="11"/>
+                </DockPanel>
+            </Border>
+
+            <!-- Scrollable Ladder Canvas -->
+            <Border Grid.Row="1" Background="#0D1119" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4">
+                <ScrollViewer x:Name="LadderScrollViewer" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
+                    <Canvas x:Name="LadderCanvas" Background="#0D1119" MinWidth="780" SizeChanged="OnLadderCanvasSizeChanged"/>
+                </ScrollViewer>
+            </Border>
+
+            <!-- Selected Ladder Frame Inspector -->
+            <Border Grid.Row="2" Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Cyan}" BorderThickness="1" CornerRadius="4" Padding="10,7" Margin="0,6,0,0">
+                <TextBlock x:Name="LadderFrameInspectorText" FontFamily="Consolas" FontSize="11.5" Foreground="{StaticResource Text}" TextWrapping="Wrap"
+                           Text="Click any step in the SYN → FIN ladder sequence diagram to view packet timings, flags, Seq/Ack, and scaled window size."/>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

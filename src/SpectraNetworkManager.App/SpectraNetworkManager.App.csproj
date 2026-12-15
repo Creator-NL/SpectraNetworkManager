@@ -20,6 +20,7 @@
   <ItemGroup>
     <ProjectReference Include="..\SpectraNetworkManager.Core\SpectraNetworkManager.Core.csproj" />
     <ProjectReference Include="..\SpectraNetworkManager.Platform.Windows\SpectraNetworkManager.Platform.Windows.csproj" />
+    <ProjectReference Include="..\SpectraCommitManager.Core\SpectraCommitManager.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Reference Include="zxing">

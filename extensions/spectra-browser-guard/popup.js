@@ -6,6 +6,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   const toggleStreams = document.getElementById("toggleStreams");
   const toggleAds = document.getElementById("toggleAds");
   const btnElementPicker = document.getElementById("btnElementPicker");
+  const btnAiInvestigatePicker = document.getElementById("btnAiInvestigatePicker");
 
   api.runtime.sendMessage({ type: "get_status" }, (res) => {
     if (res) {
@@ -26,28 +27,35 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
-  if (btnElementPicker) {
-    btnElementPicker.addEventListener("click", async () => {
-      try {
-        const queryTabs = api.tabs.query ? api.tabs.query({ active: true, currentWindow: true }) : null;
-        if (queryTabs && typeof queryTabs.then === "function") {
-          const tabs = await queryTabs;
+  function startPickerInActiveTab(messageType) {
+    try {
+      const queryTabs = api.tabs.query ? api.tabs.query({ active: true, currentWindow: true }) : null;
+      if (queryTabs && typeof queryTabs.then === "function") {
+        queryTabs.then((tabs) => {
           if (tabs && tabs[0] && tabs[0].id) {
-            api.tabs.sendMessage(tabs[0].id, { type: "start_element_picker" }).catch(() => {});
+            api.tabs.sendMessage(tabs[0].id, { type: messageType }).catch(() => {});
             window.close();
           }
-        } else if (api.tabs && api.tabs.query) {
-          api.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-            if (tabs && tabs[0] && tabs[0].id) {
-              api.tabs.sendMessage(tabs[0].id, { type: "start_element_picker" });
-              window.close();
-            }
-          });
-        }
-      } catch (err) {
-        console.warn("Element picker start note:", err);
+        }).catch(() => {});
+      } else if (api.tabs && api.tabs.query) {
+        api.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+          if (tabs && tabs[0] && tabs[0].id) {
+            api.tabs.sendMessage(tabs[0].id, { type: messageType });
+            window.close();
+          }
+        });
       }
-    });
+    } catch (err) {
+      console.warn("Picker start note:", err);
+    }
+  }
+
+  if (btnElementPicker) {
+    btnElementPicker.addEventListener("click", () => startPickerInActiveTab("start_element_picker"));
+  }
+
+  if (btnAiInvestigatePicker) {
+    btnAiInvestigatePicker.addEventListener("click", () => startPickerInActiveTab("start_ai_investigator_picker"));
   }
 
   if (toggleShorts) {

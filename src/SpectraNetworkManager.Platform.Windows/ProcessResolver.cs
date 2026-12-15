@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
 using SpectraNetworkManager.Core;
+using SpectraNetworkManager.Core.Hunting;
 
 namespace SpectraNetworkManager.Platform.Windows;
 
@@ -11,27 +12,37 @@ namespace SpectraNetworkManager.Platform.Windows;
 [SupportedOSPlatform("windows")]
 public sealed class ProcessResolver : IProcessResolver
 {
+    private static readonly TimeSpan ExitedProcessRetention = TimeSpan.FromMinutes(2);
     private readonly ConcurrentDictionary<int, ProcessInfo> _cache = new();
+    private readonly ConcurrentDictionary<int, DateTimeOffset> _lastSeenUtc = new();
 
     public ProcessInfo Resolve(int pid)
     {
         if (pid == 0) return new ProcessInfo(0, "(none / closing)", null);
         if (pid == 4) return new ProcessInfo(4, "System", null);
 
+        var now = DateTimeOffset.UtcNow;
+
         if (_cache.TryGetValue(pid, out var cached))
         {
-            // Guard against Windows PID reuse: verify start time if we have one.
+            // Guard against Windows PID reuse: verify start time if the process is still alive.
+            // If the process recently exited (currentStart is null), keep any previously resolved real path/name until pruned or reused.
             var currentStart = TryGetProcessStartTimeUtc(pid);
-            if (currentStart == cached.StartTimeUtc)
+            if (currentStart == cached.StartTimeUtc ||
+                (currentStart is null && (!string.IsNullOrWhiteSpace(cached.Path) || !BehaviorBaselineStore.IsSyntheticProcessName(cached.Name))))
             {
-                // If svchost or another host process started hosting a service after initial lookup, refresh service names if empty.
-                if (string.IsNullOrEmpty(cached.ServiceNames))
+                if (currentStart is not null)
                 {
-                    var svc = WindowsServiceManager.GetServiceSummaryForPid(pid);
-                    if (!string.IsNullOrEmpty(svc))
+                    _lastSeenUtc[pid] = now;
+                    // If svchost or another host process started hosting a service after initial lookup, refresh service names if empty.
+                    if (string.IsNullOrEmpty(cached.ServiceNames))
                     {
-                        cached = cached with { ServiceNames = svc };
-                        _cache[pid] = cached;
+                        var svc = WindowsServiceManager.GetServiceSummaryForPid(pid);
+                        if (!string.IsNullOrEmpty(svc))
+                        {
+                            cached = cached with { ServiceNames = svc };
+                            _cache[pid] = cached;
+                        }
                     }
                 }
                 return cached;
@@ -39,20 +50,105 @@ public sealed class ProcessResolver : IProcessResolver
         }
 
         var info = Lookup(pid);
-        _cache[pid] = info;
+        if (!BehaviorBaselineStore.IsSyntheticProcessName(info.Name) ||
+            cached is null ||
+            BehaviorBaselineStore.IsSyntheticProcessName(cached.Name))
+        {
+            _cache[pid] = info;
+            if (!BehaviorBaselineStore.IsSyntheticProcessName(info.Name))
+            {
+                _lastSeenUtc[pid] = now;
+            }
+        }
         return info;
     }
 
-    public void Remove(int pid) => _cache.TryRemove(pid, out _);
+    public void Remove(int pid)
+    {
+        _cache.TryRemove(pid, out _);
+        _lastSeenUtc.TryRemove(pid, out _);
+    }
 
-    // PIDs are reused by Windows, so drop entries for processes that are gone.
+    // Retain real resolved entries briefly after socket closure so ETW bandwidth / closed sockets
+    // of short-lived worker processes resolve to their real executable instead of "(pid NNNN)".
     public void Prune(IReadOnlySet<int> alivePids)
     {
+        var now = DateTimeOffset.UtcNow;
         foreach (var pid in _cache.Keys)
         {
-            if (!alivePids.Contains(pid))
-                _cache.TryRemove(pid, out _);
+            if (alivePids.Contains(pid))
+            {
+                _lastSeenUtc[pid] = now;
+                continue;
+            }
+
+            if (_cache.TryGetValue(pid, out var info) &&
+                (!string.IsNullOrWhiteSpace(info.Path) || !BehaviorBaselineStore.IsSyntheticProcessName(info.Name)) &&
+                _lastSeenUtc.TryGetValue(pid, out var lastSeen) &&
+                (now - lastSeen) <= ExitedProcessRetention)
+            {
+                continue;
+            }
+
+            _cache.TryRemove(pid, out _);
+            _lastSeenUtc.TryRemove(pid, out _);
         }
+    }
+
+    /// <summary>
+    /// Fast, low-overhead live PID lookup suitable for ETW packet callbacks.
+    /// Captures image path and process start time while a short-lived worker process is still alive.
+    /// </summary>
+    internal static (string? Path, string? Name, DateTimeOffset? StartTimeUtc) TryQuickResolveLivePid(int pid)
+    {
+        if (pid <= 0) return (null, null, null);
+        if (pid == 4) return (null, "System", null);
+
+        IntPtr handle = NativeMethods.OpenProcess(NativeMethods.ProcessQueryLimitedInformation, false, pid);
+        int openError = handle == IntPtr.Zero ? Marshal.GetLastWin32Error() : 0;
+        if (handle != IntPtr.Zero)
+        {
+            try
+            {
+                string? path = QueryImagePathFromHandle(handle);
+                DateTimeOffset? start = QueryStartTimeFromHandle(handle);
+                if (!string.IsNullOrWhiteSpace(path))
+                {
+                    return (path, System.IO.Path.GetFileName(path), start);
+                }
+            }
+            finally
+            {
+                NativeMethods.CloseHandle(handle);
+            }
+        }
+
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            const int ErrorAccessDenied = 5;
+            if (openError == ErrorAccessDenied)
+            {
+                string? osPath = TryResolveProtectedSystemBinaryPath(p.ProcessName);
+                if (!string.IsNullOrWhiteSpace(osPath))
+                {
+                    return (osPath, System.IO.Path.GetFileName(osPath), null);
+                }
+            }
+
+            string? name = p.ProcessName;
+            if (!string.IsNullOrWhiteSpace(name) && !BehaviorBaselineStore.IsSyntheticProcessName(name))
+            {
+                string normalized = name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? name : name + ".exe";
+                return (null, normalized, null);
+            }
+        }
+        catch
+        {
+            // Process already exited before handle could be opened
+        }
+
+        return (null, null, null);
     }
 
     private ProcessInfo Lookup(int pid)
@@ -66,6 +162,7 @@ public sealed class ProcessResolver : IProcessResolver
         string? commandLine = null;
 
         IntPtr handle = NativeMethods.OpenProcess(NativeMethods.ProcessQueryLimitedInformation, false, pid);
+        int openError = handle == IntPtr.Zero ? Marshal.GetLastWin32Error() : 0;
         if (handle != IntPtr.Zero)
         {
             try
@@ -102,10 +199,30 @@ public sealed class ProcessResolver : IProcessResolver
                 serviceNames);
         }
 
-        // Protected processes refuse the path query; the name is often still readable.
+        // Protected or elevated processes may refuse OpenProcess in Standard User mode;
+        // Process.GetProcessById often still returns the process name, and protected OS binaries
+        // can be resolved safely when a Microsoft OS-signed image exists in System32/Windows.
         try
         {
             using var p = Process.GetProcessById(pid);
+            const int ErrorAccessDenied = 5;
+            if (openError == ErrorAccessDenied)
+            {
+                string? osPath = TryResolveProtectedSystemBinaryPath(p.ProcessName);
+                if (!string.IsNullOrWhiteSpace(osPath))
+                {
+                    return new ProcessInfo(
+                        pid,
+                        System.IO.Path.GetFileName(osPath),
+                        osPath,
+                        parentPid,
+                        parentName,
+                        commandLine,
+                        startTimeUtc,
+                        serviceNames);
+                }
+            }
+
             return new ProcessInfo(
                 pid,
                 p.ProcessName,
@@ -120,6 +237,39 @@ public sealed class ProcessResolver : IProcessResolver
         {
             return new ProcessInfo(pid, $"(pid {pid})", null, parentPid, parentName, commandLine, startTimeUtc, serviceNames);
         }
+    }
+
+    private static string? TryResolveProtectedSystemBinaryPath(string? processName)
+    {
+        if (string.IsNullOrWhiteSpace(processName)) return null;
+        string trimmed = processName.Trim();
+        if (trimmed.IndexOfAny(['\\', '/', ':']) >= 0) return null;
+
+        string exeName = trimmed.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+            ? trimmed
+            : trimmed + ".exe";
+
+        string[] candidateDirs =
+        [
+            Environment.SystemDirectory,
+            Environment.GetFolderPath(Environment.SpecialFolder.Windows)
+        ];
+
+        foreach (var dir in candidateDirs)
+        {
+            if (string.IsNullOrWhiteSpace(dir)) continue;
+            string candidate = Path.Combine(dir, exeName);
+            if (!File.Exists(candidate)) continue;
+
+            if (!OperatingSystem.IsWindowsVersionAtLeast(5, 1, 2600))
+                return null;
+
+            var sig = NativeAuthenticodeVerifier.VerifyFile(candidate);
+            if (sig.Status == SignatureStatus.Valid && sig.IsOsBinary)
+                return candidate;
+        }
+
+        return null;
     }
 
     private static DateTimeOffset? TryGetProcessStartTimeUtc(int pid)

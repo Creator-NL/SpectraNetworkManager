@@ -1,57 +1,112 @@
 <Window x:Class="SpectraNetworkManager.Ui.QosSpeedDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Spectra Upload Rate Limiter" Width="480" Height="420"
-        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" ResizeMode="NoResize"
+        Title="Spectra Traffic Limiter" Width="540" Height="560" MinWidth="480" MinHeight="420"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" ResizeMode="CanResize"
         Icon="app.ico"
         Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="Segoe UI">
     <Grid Margin="18">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <!-- Header -->
-        <StackPanel Grid.Row="0" Margin="0,0,0,12">
+        <StackPanel Grid.Row="0" Margin="0,0,0,10">
             <StackPanel Orientation="Horizontal">
-                <TextBlock Text="⚡ UPLOAD RATE LIMITER" FontSize="15" FontWeight="Bold" FontFamily="Bahnschrift" Foreground="{StaticResource Cyan}"/>
-                <TextBlock Text="  //  native Windows QoS" FontSize="11" Foreground="{StaticResource Magenta}" VerticalAlignment="Bottom" Margin="0,0,0,2"/>
+                <TextBlock Text="⚡ TRAFFIC LIMITER" FontSize="15" FontWeight="Bold" FontFamily="Bahnschrift" Foreground="{StaticResource Cyan}"/>
+                <TextBlock Text="  //  Download &amp; Upload Speed Control" FontSize="11" Foreground="{StaticResource Magenta}" VerticalAlignment="Bottom" Margin="0,0,0,2"/>
             </StackPanel>
-            <TextBlock x:Name="TargetProgramText" Text="Target: program.exe" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Text}" Margin="0,4,0,2" TextTrimming="CharacterEllipsis"/>
-            <TextBlock Text="Applies an outbound throttle policy via Windows NetQoS to restrict maximum upload bandwidth."
-                       FontSize="11" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+            <TextBlock x:Name="TargetProgramText" Text="Target: program.exe" FontSize="12" FontWeight="SemiBold"
+                       Foreground="{StaticResource Text}" Margin="0,4,0,2" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="SummaryLimitsText" Text="⬇️ Download: Unrestricted   •   ⬆️ Upload: Unrestricted"
+                       FontSize="11" Foreground="{StaticResource Cyan}" Margin="0,2,0,0"/>
         </StackPanel>
 
-        <!-- Presets Selection -->
-        <Border Grid.Row="1" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="6" Padding="14">
-            <StackPanel>
-                <TextBlock Text="CHOOSE MAXIMUM UPLOAD SPEED" FontSize="11" FontWeight="Bold" Foreground="{StaticResource Cyan}" Margin="0,0,0,10" FontFamily="Bahnschrift"/>
+        <!-- Direction Mode Tabs (Download Limiter | Upload Limiter) -->
+        <Border Grid.Row="1" Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                CornerRadius="6" Padding="8,6" Margin="0,0,0,10">
+            <WrapPanel VerticalAlignment="Center">
+                <RadioButton x:Name="ModeDownloadRadio" Content="⬇️ Download Limiter" GroupName="trafficDirMode"
+                             IsChecked="True" Margin="2,0,18,0" FontSize="12" FontWeight="Bold"
+                             Foreground="{StaticResource Cyan}" Checked="OnDirectionTabChanged"/>
+                <RadioButton x:Name="ModeUploadRadio" Content="⬆️ Upload Limiter" GroupName="trafficDirMode"
+                             Margin="0,0,8,0" FontSize="12" FontWeight="Bold"
+                             Foreground="{StaticResource Magenta}" Checked="OnDirectionTabChanged"/>
+            </WrapPanel>
+        </Border>
 
-                <RadioButton x:Name="OptNoLimit" Content="♾️ Unrestricted (Remove Speed Limit)" GroupName="qosRate" IsChecked="True" Margin="0,0,0,8" FontWeight="SemiBold"/>
-                <RadioButton x:Name="Opt256k" Content="🐢 256 Kbps (Background / Minimal)" GroupName="qosRate" Margin="0,0,0,8"/>
-                <RadioButton x:Name="Opt512k" Content="📦 512 Kbps (Moderate Throttle)" GroupName="qosRate" Margin="0,0,0,8"/>
-                <RadioButton x:Name="Opt1M" Content="⚡ 1 Mbps (Standard Limit)" GroupName="qosRate" Margin="0,0,0,8"/>
-                <RadioButton x:Name="Opt2M" Content="🚀 2 Mbps" GroupName="qosRate" Margin="0,0,0,8"/>
-                <RadioButton x:Name="Opt5M" Content="💨 5 Mbps" GroupName="qosRate" Margin="0,0,0,8"/>
-                <RadioButton x:Name="Opt10M" Content="🏎️ 10 Mbps" GroupName="qosRate" Margin="0,0,0,12"/>
+        <!-- Scrollable Presets & Custom Speed Card -->
+        <Border Grid.Row="2" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="6" Padding="2">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="12">
+                <StackPanel>
+                    <TextBlock x:Name="SectionHeadingText" Text="CHOOSE MAXIMUM DOWNLOAD SPEED"
+                               FontSize="11" FontWeight="Bold" Foreground="{StaticResource Cyan}" Margin="0,0,0,4" FontFamily="Bahnschrift"/>
+                    <TextBlock x:Name="ModeDescriptionText"
+                               Text="Applies user-mode ETW TCP Receive-Window pacing to smoothly cap inbound download bandwidth without kernel drivers."
+                               FontSize="11" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,10"/>
 
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <RadioButton x:Name="OptCustom" Content="Custom Speed:" GroupName="qosRate" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                    <TextBox x:Name="CustomSpeedBox" Width="90" Height="24" VerticalAlignment="Center" Text="2000" ToolTip="Enter speed"/>
-                    <ComboBox x:Name="CustomUnitCombo" Width="70" Height="24" VerticalAlignment="Center" Margin="6,0,0,0" SelectedIndex="0">
-                        <ComboBoxItem Content="Kbps"/>
-                        <ComboBoxItem Content="Mbps"/>
-                    </ComboBox>
+                    <Border x:Name="ProtectedWarningBanner" Visibility="Collapsed"
+                            Background="#2A1F0D" BorderBrush="{StaticResource Amber}" BorderThickness="1"
+                            CornerRadius="4" Padding="10,7" Margin="0,0,0,10">
+                        <TextBlock x:Name="ProtectedWarningText"
+                                   Text="Protected system binary cannot be download-throttled."
+                                   Foreground="{StaticResource Amber}" FontSize="11" TextWrapping="Wrap"/>
+                    </Border>
+
+                    <StackPanel x:Name="OptionsContainer">
+                        <RadioButton x:Name="OptNoLimit" Content="♾️ Unrestricted (Remove Speed Limit)" GroupName="qosRate"
+                                     IsChecked="True" Margin="0,0,0,8" FontWeight="SemiBold" Checked="OnPresetSelectionChanged"/>
+                        <RadioButton x:Name="Opt256k" Content="🐢 256 Kbps (~32 KB/s — Background / Minimal)" GroupName="qosRate"
+                                     Margin="0,0,0,8" Checked="OnPresetSelectionChanged"/>
+                        <RadioButton x:Name="Opt512k" Content="📦 512 Kbps (~64 KB/s — Moderate Throttle)" GroupName="qosRate"
+                                     Margin="0,0,0,8" Checked="OnPresetSelectionChanged"/>
+                        <RadioButton x:Name="Opt1M" Content="⚡ 1 Mbps (~125 KB/s — Standard Limit)" GroupName="qosRate"
+                                     Margin="0,0,0,8" Checked="OnPresetSelectionChanged"/>
+                        <RadioButton x:Name="Opt2M" Content="🚀 2 Mbps (~250 KB/s)" GroupName="qosRate"
+                                     Margin="0,0,0,8" Checked="OnPresetSelectionChanged"/>
+                        <RadioButton x:Name="Opt5M" Content="💨 5 Mbps (~625 KB/s)" GroupName="qosRate"
+                                     Margin="0,0,0,8" Checked="OnPresetSelectionChanged"/>
+                        <RadioButton x:Name="Opt10M" Content="🏎️ 10 Mbps (~1.25 MB/s)" GroupName="qosRate"
+                                     Margin="0,0,0,8" Checked="OnPresetSelectionChanged"/>
+                        <RadioButton x:Name="Opt25M" Content="🛰️ 25 Mbps (~3.1 MB/s — Smooth Patching)" GroupName="qosRate"
+                                     Margin="0,0,0,8" Checked="OnPresetSelectionChanged"/>
+                        <RadioButton x:Name="Opt50M" Content="🔥 50 Mbps (~6.25 MB/s — Fast Download Cap)" GroupName="qosRate"
+                                     Margin="0,0,0,8" Checked="OnPresetSelectionChanged"/>
+                        <RadioButton x:Name="Opt100M" Content="💎 100 Mbps (~12.5 MB/s — High-Speed Cap)" GroupName="qosRate"
+                                     Margin="0,0,0,12" Checked="OnPresetSelectionChanged"/>
+
+                        <WrapPanel VerticalAlignment="Center" Margin="0,2,0,4">
+                            <RadioButton x:Name="OptCustom" Content="Custom Speed:" GroupName="qosRate"
+                                         VerticalAlignment="Center" Margin="0,0,10,4" Checked="OnPresetSelectionChanged"/>
+                            <TextBox x:Name="CustomSpeedBox" Width="95" Height="26" VerticalContentAlignment="Center"
+                                     VerticalAlignment="Center" Margin="0,0,6,4" Text="5"
+                                     GotFocus="OnCustomInputFocused" TextChanged="OnCustomValueChanged"
+                                     ToolTip="Enter custom speed value"/>
+                            <ComboBox x:Name="CustomUnitCombo" Width="85" Height="26" VerticalAlignment="Center"
+                                      Margin="0,0,0,4" SelectedIndex="2" SelectionChanged="OnCustomUnitChanged">
+                                <ComboBoxItem Content="Kbps"/>
+                                <ComboBoxItem Content="Mbps"/>
+                                <ComboBoxItem Content="MB/s"/>
+                            </ComboBox>
+                        </WrapPanel>
+                    </StackPanel>
                 </StackPanel>
-            </StackPanel>
+            </ScrollViewer>
         </Border>
 
         <!-- Footer -->
-        <DockPanel Grid.Row="2" Margin="0,12,0,0" LastChildFill="False">
-            <Button DockPanel.Dock="Right" Content="Apply Limit" Click="OnApplyClick" Padding="14,4" FontWeight="SemiBold" Foreground="{StaticResource Cyan}" Margin="8,0,0,0"/>
-            <Button DockPanel.Dock="Right" Content="Cancel" Click="OnCancelClick" Padding="12,4"/>
-            <TextBlock x:Name="CurrentLimitNoticeText" Text="Requires Administrator privileges." VerticalAlignment="Center" FontSize="10" Foreground="{StaticResource Muted}"/>
+        <DockPanel Grid.Row="3" Margin="0,12,0,0" LastChildFill="False">
+            <Button DockPanel.Dock="Right" Content="Apply Limits" Click="OnApplyClick"
+                    Padding="14,5" FontWeight="SemiBold" Foreground="{StaticResource Cyan}" Margin="8,0,0,0"/>
+            <Button DockPanel.Dock="Right" Content="Cancel" Click="OnCancelClick" Padding="12,5"/>
+            <Button x:Name="ResetBothButton" DockPanel.Dock="Left" Content="♾️ Clear Both" Click="OnResetBothClick"
+                    Padding="10,5" Margin="0,0,10,0" Foreground="{StaticResource Amber}"
+                    ToolTip="Reset both Download and Upload speed limits to Unrestricted"/>
+            <TextBlock x:Name="CurrentLimitNoticeText" Text="Requires Administrator privileges."
+                       VerticalAlignment="Center" FontSize="10" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
         </DockPanel>
     </Grid>
 </Window>

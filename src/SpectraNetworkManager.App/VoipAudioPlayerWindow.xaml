@@ -1,0 +1,101 @@
+<Window x:Class="SpectraNetworkManager.Ui.VoipAudioPlayerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="SpectraNetworkManager — VoIP / RTP Audio Stream Inspector &amp; Playback"
+        Width="1180" Height="720" MinWidth="880" MinHeight="520"
+        WindowStartupLocation="CenterOwner"
+        Icon="app.ico"
+        Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="Segoe UI">
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Row 0: Header -->
+        <DockPanel Grid.Row="0" Margin="0,0,0,10">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="3" Padding="8,3" Margin="0,0,6,0">
+                    <TextBlock x:Name="StreamCountBadge" Text="RTP Streams: 0" FontSize="11" FontWeight="Bold" Foreground="{StaticResource Cyan}"/>
+                </Border>
+                <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="3" Padding="8,3" Margin="0,0,8,0">
+                    <TextBlock x:Name="PacketLossBadge" Text="Total Packets: 0 | Lost: 0" FontSize="11" FontWeight="Bold" Foreground="{StaticResource Green}"/>
+                </Border>
+                <Button Content="🔄 Scan Capture" Padding="10,4" FontWeight="SemiBold" Foreground="{StaticResource Green}" Click="OnScanCaptureClick"/>
+            </StackPanel>
+
+            <StackPanel>
+                <TextBlock Text="🎙️ VOIP / RTP AUDIO STREAM INSPECTOR &amp; PLAYBACK" FontSize="15" FontWeight="Bold" FontFamily="Bahnschrift" Foreground="{StaticResource Cyan}"/>
+                <TextBlock Text="Detects RFC 3550 VoIP RTP streams, tracks sequence packet loss, reconstructs G.711 μ-law / A-law / L16 WAV waveforms, and supports instant in-app playback or .wav export."
+                           FontSize="11.5" Foreground="{StaticResource Muted}" Margin="0,2,0,0"/>
+            </StackPanel>
+        </DockPanel>
+
+        <!-- Row 1: Streams Table (Left) + Waveform & Playback (Right) -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.1*"/>
+                <ColumnDefinition Width="8"/>
+                <ColumnDefinition Width="1.1*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Left: Detected RTP Streams -->
+            <DockPanel Grid.Column="0">
+                <TextBlock DockPanel.Dock="Top" x:Name="StreamsHeaderText" Text="DETECTED RTP STREAMS (0)" FontSize="11" FontWeight="Bold" Foreground="{StaticResource Cyan}" FontFamily="Bahnschrift" Margin="0,0,0,6"/>
+                <DataGrid x:Name="RtpStreamsGrid" ItemsSource="{Binding StreamRows}" SelectionMode="Single" SelectionChanged="OnStreamSelectionChanged">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="AUDIO" Binding="{Binding AudioStatusBadge, Mode=OneWay}" Width="100" FontWeight="Bold"/>
+                        <DataGridTextColumn Header="CODEC" Binding="{Binding CodecDisplay, Mode=OneWay}" Width="135"/>
+                        <DataGridTextColumn Header="SSRC" Binding="{Binding SsrcDisplay, Mode=OneWay}" Width="88"/>
+                        <DataGridTextColumn Header="PKTS / LOSS" Binding="{Binding PacketsAndLossDisplay, Mode=OneWay}" Width="95"/>
+                        <DataGridTextColumn Header="LEN" Binding="{Binding DurationDisplay, Mode=OneWay}" Width="68"/>
+                        <DataGridTextColumn Header="PROCESS" Binding="{Binding ProcessDisplay, Mode=OneWay}" Width="125"/>
+                        <DataGridTextColumn Header="ENDPOINTS" Binding="{Binding EndpointsDisplay, Mode=OneWay}" Width="*"/>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </DockPanel>
+
+            <GridSplitter Grid.Column="1" Width="8" HorizontalAlignment="Stretch" Background="Transparent"/>
+
+            <!-- Right: Waveform & Playback Controls -->
+            <Border Grid.Column="2" Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="12">
+                <DockPanel>
+                    <!-- Selected Stream Summary -->
+                    <Border DockPanel.Dock="Top" Background="{StaticResource Bg}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="3" Padding="10,8" Margin="0,0,0,10">
+                        <StackPanel>
+                            <TextBlock x:Name="SelectedStreamTitle" Text="Select an RTP stream on the left to inspect its waveform and play audio."
+                                       FontSize="12.5" FontWeight="Bold" Foreground="{StaticResource Text}" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock x:Name="SelectedStreamMeta" Text="Supported lossless in-app WAV decoding: G.711 μ-law (PT 0), G.711 A-law (PT 8), and Linear PCM L16 (PT 10 / 11)."
+                                       FontSize="11" Foreground="{StaticResource Muted}" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Action Buttons -->
+                    <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,6">
+                            <Button x:Name="PlayBtn" Content="▶ Play Audio" Padding="14,6" Margin="0,0,8,0"
+                                    FontWeight="Bold" Foreground="{StaticResource Green}" IsEnabled="False" Click="OnPlayAudioClick"/>
+                            <Button x:Name="StopBtn" Content="⏹ Stop" Padding="12,6" Margin="0,0,8,0"
+                                    Foreground="{StaticResource Magenta}" IsEnabled="False" Click="OnStopAudioClick"/>
+                            <Button x:Name="ExportWavBtn" Content="💾 Export .wav..." Padding="12,6"
+                                    FontWeight="SemiBold" Foreground="{StaticResource Cyan}" IsEnabled="False" Click="OnExportWavClick"/>
+                        </WrapPanel>
+                        <TextBlock x:Name="PlaybackStatusText" Text="Ready. Capture VoIP calls or RTP media traffic to synthesize audio."
+                                   FontSize="11.5" Foreground="{StaticResource Amber}" TextWrapping="Wrap"/>
+                    </StackPanel>
+
+                    <!-- Waveform Visualizer -->
+                    <Border Background="#090D12" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="8">
+                        <Grid>
+                            <Canvas x:Name="WaveformCanvas" ClipToBounds="True" SizeChanged="OnWaveformCanvasSizeChanged"/>
+                            <TextBlock x:Name="WaveformEmptyText"
+                                       Text="No waveform selected"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       FontSize="12" Foreground="{StaticResource Muted}"/>
+                        </Grid>
+                    </Border>
+                </DockPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

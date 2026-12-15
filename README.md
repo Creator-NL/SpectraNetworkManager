@@ -1,12 +1,12 @@
-# SpectraNetworkManager v2.0.0
+# SpectraNetworkManager v2.6.0
 
-[![Release](https://img.shields.io/badge/Release-v2.0.0-00E676?style=flat-square&logo=github)](https://github.com/Creator-NL/SpectraNetworkManager/releases)
+[![Release](https://img.shields.io/badge/Release-v2.6.0-00E676?style=flat-square&logo=github)](https://github.com/Creator-NL/SpectraNetworkManager/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-00D4FF?style=flat-square&logo=windows)](https://github.com/Creator-NL/SpectraNetworkManager)
 [![Framework](https://img.shields.io/badge/.NET-8.0%20(Self--Contained)-7928CA?style=flat-square&logo=dotnet)](https://dotnet.microsoft.com/)
 [![License](https://img.shields.io/badge/License-MIT-F5A623?style=flat-square)](LICENSE)
 [![Zero Telemetry](https://img.shields.io/badge/Privacy-100%25%20Local%20%7C%20Zero%20Telemetry-22E8FF?style=flat-square)](docs/PRIVACY.md)
 
-**SpectraNetworkManager** is an elite, open-source Windows network security platform combining **real-time socket monitoring**, **per-application outbound firewall control**, an **in-memory DNS sinkhole (Pi-hole style)**, a **5-stage active defense quarantine vault**, a **zero-driver packet inspector**, a **browser-level declarative guard (Manifest V3)**, and a **local AI threat intelligence engine with interactive chat (`💬 Ask Spectra AI`)**.
+**SpectraNetworkManager** is a 100% local, open-source Windows network security, threat-hunting, and system defense suite combining **real-time socket monitoring**, **per-application outbound firewall & upload/download traffic limiting**, an **in-memory DNS sinkhole (Pi-hole style)**, **Wireshark-grade zero-driver packet forensics**, **automated threat hunting (C2 Beaconing, DGA Entropy, Geo-Fencing & ASN)**, a **5-stage reversible active defense quarantine vault**, **Spectra Browser Guard (Manifest V3 + AI Ad Investigator)**, **SysMon & bundled SpectraCommitManager memory optimizer**, and an **Autonomous AI Sentinel powered by the bundled native C++/CUDA SpectraGravity AI Core**.
 
 > [!TIP]
 > **Try the Interactive Online Demo:** Test core functions right in your browser before downloading or installing!  
@@ -27,135 +27,74 @@ You can test SpectraNetworkManager directly in your browser without installing a
 
 ---
 
-## 🚀 What's New in Version 2.0.0
+## 🚀 What's New in Version 2.6.0
 
-Version 2.0.0 represents a massive evolution into a complete, enterprise-grade personal cybersecurity center:
+Version 2.6.0 brings together the complete Spectra security ecosystem into a streamlined, high-clarity 10-tab desktop suite:
 
-* **💬 Spectra AI Threat Intelligence & Chat**: Dual-engine forensics powered by local **Ollama** LLMs (with smart offline deterministic fallback). Inspects any binary, calculates a **0–100 Risk Score**, surfaces Authenticode signatures, and includes an interactive **`💬 Ask Spectra AI`** chat thread with quick prompt chips (`🛡️ Is this safe?`, `🌐 Why network access?`, `🚫 Safe to block?`, `🔍 Explain publisher`).
-* **🛡️ 5-Stage Active Defense Quarantine Vault**: Complete containment of suspicious or hostile executables across 5 defense rings: (1) Process & socket kill, (2) Image File Execution Options (IFEO) debugger lockout, (3) Windows Service termination, (4) Auto-start removal, and (5) Kernel WFP socket blocking — with 1-click safe reversible restore and automatic self-healing.
-* **🌐 Spectra Browser Guard (Manifest V3 Extension + Native Messaging Host)**: Zero-latency in-browser declarative request blocking for Chrome, Edge, and Firefox. Blocks YouTube pre-roll/mid-roll ads, tracking beacons, and telemetry; includes an optional YouTube Shorts toggle and an in-browser visual element picker.
-* **📺 Smart TV & Mobile LAN Protection Hub**: Pair phones and smart TVs via an instant on-screen QR code; includes a local companion dashboard, a 3-in-1 Smart Proxy / L3 Gateway Router with TLS SNI inspection, and separate Phone & TV domain blocking rules.
-* **🚀 Startup & Auto-Start Intelligence Manager**: Deep enumeration of Registry Run/RunOnce, Startup folders, Task Scheduler tasks, and Store/MSIX StartupTasks. Features dynamic red/green firewall status coloring (`Blocked` in red, `Allowed` in green) and 1-click 5-stage quarantine.
-* **📋 Rules & Firewall Blocks Forensic Split Views**: Side-by-side diagnostic inspector drawers with deep caller attribution, SHA-256 hash tracking, and one-click firewall actions.
-* **🔍 Zero-Driver Packet Inspector**: High-speed promiscuous and raw socket capture with built-in dissectors for HTTP, TLS SNI, DNS, QUIC, ARP, and ICMP, plus hex stream inspection and Wireshark PCAPNG export.
-* **🌍 Multi-Language Localization**: Instant runtime switching between **English**, **Nederlands (Dutch)**, and **Auto (System Culture)**.
-* **⚡ Single-Instance Resilience**: Mutex-guarded single instance management with cross-elevation named pipe IPC and window activation.
+* **🤖 Bundled SpectraGravity AI Core (Native C++/CUDA)**: Integrated local `.gguf` inference engine (`127.0.0.1:8080/api/spectra/*` via `llama.dll` + `ggml-cuda.dll`) with GBNF JSON grammar enforcement, **Dynamic VRAM Standby / Auto-Wake** (`0 MB` idle GPU footprint), live model switching, and **2-Step Sentinel Architecture** (fast 1B Gatekeeper screening + automatic 14B Specialist escalation).
+* **🧠 Autonomous AI Sentinel & Memory Shield + Learned Knowledge Inspector**: Real-time ETW process launch monitoring, startup diff watching, and **CommitManager private RWX memory X-Ray** with 6 safety modes (`Off`, `View Only`, `Learn Mode`, `Ask Mode`, `Assisted Guardian`, `100% Autonomous`), a **100% Transparent Live AI Thinking Console**, and a local SQLite **Learned Knowledge & Review Inspector** (software-only, 0% user tracking) with Trust, Flag, Mark Reviewed, Reset, and Delete controls.
+* **🎯 Automated Threat Hunting Triggers**:
+  * **📡 C2 Beaconing Detector**: Periodic outbound callback cadence and jitter analysis per process.
+  * **🔤 DGA Entropy Detector & DNS Guard**: Real-time Shannon entropy, vowel-starvation, and consonant-cluster detection with optional automatic Live DNS blocking and 1-click whitelisting.
+  * **🌍 Geo-Fencing & ASN Blocker**: 1-click country/ASN presets (e.g. `KP`, `RU`, `CN`, `IR`, `BY`, `Tor Exits`, `AS44477`, `AS9009`), custom Country/ASN/CIDR rules (`Block`, `Alert Only`, `Allow`), Windows Firewall sync, on-demand public IP enrichment, and offline GeoIP CSV import — complete with built-in plain-English guides and tooltips across the entire Threat Hunting tab.
+* **🔬 Wireshark-Grade Deep Packet Forensics (Zero-Driver)**:
+  * **Follow TCP Stream** (bidirectional Client/Server dialogue in ASCII, UTF-8, Hex, and C-array views).
+  * **Interactive TCP RTT Latency, Window Scaling & SYN→FIN Ladder Diagrams**.
+  * **File Carving & Stream Object Extraction** with instant SHA-256 hashing and 1-click VirusTotal / Spectra AI triage.
+  * **TLS / HTTPS Decryption Hub (`SSLKEYLOGFILE`)** with HTTP/2 HPACK decoding and clean keylogged browser launch.
+  * **Specialized Protocol Dissectors** for SMB2/SMB3, SQL (TDS / MySQL / PostgreSQL), and VoIP RTP audio playback.
+* **⚡ Minimal / Training Mode (0-VRAM & 1B-Only Options)**: Quick top-bar toggle and settings popover to drop GPU usage to `0 MB` VRAM during gaming or AI training, or restrict AI triage to the lightweight **1B-Only** model while selectively keeping individual monitors (such as live Traffic) active.
+* **🚦 Per-App Traffic Limiter (Upload + Download)**: Native Windows NetQoS outbound upload limiter paired with an ETW-paced inbound download rate limiter, grouped cleanly under a unified **Traffic Limiter** menu.
+* **🔍 Network Prompt WHOIS & `✨ Investigate AI` Escalation**: Automatic IP WHOIS/RDAP ownership lookup right inside Network Prompts, plus a 1-click **`✨ Investigate AI`** button on both the inline decision bar and floating toast popup to escalate any program directly into Spectra AI before deciding.
+* **🛡️ Browser Guard AI Ad Investigator & Zuignap Improvements**: In-browser **Investigate Element with Spectra AI** cosmetic CSS & 3rd-party tracker neutralization with scroll-lock repair, rule **Date Added** tracking, **Check & Remove Duplicates**, and precision YouTube single-video Zuignap isolation (never blocking the whole YouTube domain).
+* **📊 SysMon + Bundled SpectraCommitManager**: Live CPU, RAM, and GPU VRAM process tree telemetry with built-in **SpectraCommitManager** commit-charge X-Ray and Leak Radar.
+* **🧹 Clean Install Option & Grouped UI**: Reorganized 10-tab navigation (`Connections`, `Programs`, `SysMon`, `TV & Mobile`, `Browser Guard`, `Spectra AI`, `Threat Hunting`, `Rules`, `Strict mode`, `DNS`), combined header Administrator/DNS controls, Quick Start & Check for Updates inside Settings, and an optional **Clean Install** task in the Windows installer.
 
 ---
 
-## 🧭 Comprehensive Feature Tour (14 Dedicated Tabs)
+## 🧭 Comprehensive Feature Tour (10 Grouped Tabs)
 
-### 1. 🔌 Connections (Live Socket Activity)
-- Inspects every established, listening, and closing TCP and UDP socket in real time.
-- Maps connections directly to process name, PID, executable icon, full disk path, and Authenticode signature status.
-- Shows live upload and download speeds per process.
-- Resolves remote IP hostnames via background reverse DNS and looks up Country / Autonomous System Number (ASN) metadata.
-- Context menu actions: Allow, Block in Firewall, 5-Stage Quarantine, Investigate with Spectra AI, Open File Location, and End Process.
+### 1. 🔌 Connections (`Active` • `Traffic` • `Port Scanner` • `Packets`)
+- **Active**: Real-time TCP and UDP sockets mapped to process name, PID, icon, full disk path, Authenticode signature, reverse DNS hostname, Country/ASN, and live in/out speeds. Context actions include Allow, Block, **Traffic Limiter (Upload / Download)**, 5-Stage Quarantine, **Investigate with Spectra AI**, WHOIS, Open File Location, and End Process.
+- **Traffic**: Live bandwidth charts, top talkers with resilient process identity resolution, protocol breakdown, and persistent SQLite traffic history.
+- **Port Scanner**: Multithreaded LAN subnet discovery identifying active IPs, MAC vendors, hostnames, open TCP/UDP ports, Smart TVs, consoles, and IoT devices.
+- **Packets**: Zero-driver packet capture with HTTP, TLS SNI, DNS, QUIC, SMB2/3, SQL, VoIP RTP, ARP, and ICMP dissectors, **Follow TCP Stream**, **File Carving**, **TLS Decryption Hub**, **TCP RTT & Ladder Graphs**, and Wireshark `.pcapng` export.
 
-### 2. 📦 Programs (Application Catalog & Policy)
-- Comprehensive view of every program that has ever communicated on your network.
-- Visual badge indicators for verified publishers (`✔ Publisher`), system components (`(Windows)`), untrusted signatures (`✘ untrusted`), and unsigned binaries (`not signed`).
-- Tracks total lifetime bytes sent and received.
-- Distinguishes newly discovered programs (**NEW** in magenta) awaiting a decision.
+### 2. 📦 Programs (`Active` • `Startup`)
+- **Active**: Complete catalog of every program seen on your network, publisher verification badges (`✔ Publisher`, `(Windows)`, `✘ untrusted`, `not signed`), lifetime bytes sent/received, and **NEW** program indicators.
+- **Startup**: Full persistence audit across Registry (`HKLM`/`HKCU`/`WOW6432Node` Run/RunOnce), Startup folders, Task Scheduler, Store/MSIX `StartupTask` contracts, and 3rd-Party Auto-Start Services — synced 1:1 with Windows Task Manager `StartupApproved` with live red/green firewall status and 1-click 5-Stage Quarantine.
 
-### 3. 🚀 Startup (Auto-Start Intelligence)
-- Enumerate auto-start entries across all Windows persistence points:
-  - Windows Registry (`HKLM`, `HKCU`, and 32-bit `WOW6432Node` Run / RunOnce)
-  - User and Common Startup folders
-  - Windows Task Scheduler (Active logon and scheduled triggers)
-  - Windows Store / MSIX packaged `StartupTask` contracts (e.g. ChatGPT, Claude, Spotify, Windows Terminal)
-  - 3rd-Party Auto-Start Services
-- 1:1 synchronization with Windows Task Manager `StartupApproved` registry keys.
-- **Dynamic Firewall Status**: Blocked items turn **Bold Red**, Allowed items turn **Bold Green**, and unconfigured entries remain muted.
-- Immediate 1-click `[ 🛡️ 5-Stage Quarantine... ]` containment for suspicious startup programs.
+### 3. 📊 SysMon (System Monitor & SpectraCommitManager)
+- Real-time CPU, RAM, and per-process GPU VRAM tree telemetry with adjustable polling intervals, Windows memory tweak guides, and 1-click launch into bundled **SpectraCommitManager** for private commit X-Ray and leak diagnostics.
 
-### 4. 📈 Traffic & Top Talkers
-- Visual bandwidth consumption graphs and top bandwidth-consuming processes.
-- Protocol distribution breakdown (TCP, UDP, DNS, HTTPS).
-- Persistent SQLite traffic history tracking hourly and daily bandwidth trends.
+### 4. 📺 TV & Mobile (LAN Protection Hub)
+- Network-wide protection for smartphones, tablets, Smart TVs (Samsung, LG webOS, Android TV), and IoT devices via QR-code mobile companion pairing, a 3-in-1 Smart Proxy / L3 Gateway Router / DHCP Server, per-device **Curfew Schedules**, and independent `tv-mobile-rules.json` policies.
 
-### 5. 📡 Port Scanner & LAN Device Discovery
-- High-speed multithreaded LAN subnet sweep.
-- Identifies active IP addresses, MAC addresses, NIC vendors, hostnames, and open TCP/UDP ports.
-- Special detection and tagging for Smart TVs (Samsung, LG webOS, Android TV), game consoles, and IoT devices.
+### 5. 🛡️ Browser Guard (Manifest V3 Extension + AI Ad Investigator)
+- Native companion extension for **Google Chrome**, **Microsoft Edge**, **Brave**, **Vivaldi**, **Opera**, and **Mozilla Firefox** synced via `SpectraNetworkManager.BrowserHost.exe`.
+- Zero-latency Manifest V3 `declarativeNetRequest` blocking for YouTube ads, trackers, and optional YouTube Shorts suppression.
+- **Zuignap Element Picker** (single-video and element blocking), **🤖 Investigate Element with Spectra AI** (cosmetic CSS + 3rd-party tracker neutralization + anti-adblock scroll-lock repair), **Date Added** filtering, and 1-click duplicate cleanup.
 
-### 6. 🔬 Packets (Zero-Driver Packet Inspector)
-- Capture live packets directly without installing WinPcap or Npcap drivers.
-- Correlates captured packets directly to the originating local process.
-- **Protocol Dissectors**: Automatically parses HTTP requests/responses, TLS Client Hello (Server Name Indication / SNI), DNS queries and answers, QUIC handshakes, ARP announcements, and ICMP messages.
-- Real-time Hex and ASCII stream inspector.
-- **PCAPNG Export**: Export selected packets or the full capture to standard `.pcapng` format for deep analysis in Wireshark.
+### 6. 🧠 Spectra AI (Threat Intelligence & Chat Assistant)
+- Evidence-based process and binary forensics (Authenticode signatures, SHA-256 hashing, VirusTotal lookup, listening/outbound telemetry, and historical Sentinel context) producing a **0–100 Risk Score** (`🟢 SAFE`, `🔵 LOW RISK`, `🟡 SUSPICIOUS`, `🔴 MALICIOUS`).
+- Powered locally by the bundled **SpectraGravity AI Core** (`.gguf` models with Dynamic VRAM Standby/Auto-Wake and **2-Step Gatekeeper + Specialist** mode), optional Gemini cloud provider, and a built-in **Deterministic Offline Engine**.
+- Interactive **`💬 Ask Spectra AI`** chat with customizable Analyst Personas and quick prompt chips.
 
-### 7. 📺 TV & Mobile (LAN Protection Hub)
-- Network-wide protection for smartphones, tablets, smart TVs, and IoT appliances.
-- **QR-Code Mobile Dashboard**: Scan an on-screen QR code to open the lightweight local web companion on your phone.
-- **3-in-1 Network Hub**:
-  - Smart HTTP/HTTPS Proxy (Port 8888 with WPAD auto-discovery support)
-  - L3 Gateway Router with transparent TLS SNI extraction
-  - Built-In DHCP Server for automated client configuration
-- **Independent Rules**: Block telemetry or ads specifically on Smart TVs and phones without affecting PC browsing rules (`tv-mobile-rules.json`).
+### 7. 🎯 Threat Hunting (`Autonomous AI Sentinel` • `Learned Knowledge` • `C2 Beaconing` • `DGA Entropy` • `Geo-Fencing & ASN`)
+- **Autonomous AI Sentinel & Memory Shield**: Multi-model (1B → 14B) local AI watchdog with CommitManager RWX memory X-Ray, live AI Thinking Console, and safety circuit breaker.
+- **Learned Knowledge & Review**: Inspect, filter, trust, flag, mark reviewed, reset, or delete local SQLite software baselines (software-only, 0% user tracking).
+- **C2 Beaconing Detector**, **DGA Entropy Detector & DNS Guard**, and **Geo-Fencing & ASN Blocker** with 1-click presets, custom rules, Windows Firewall enforcement, and full in-app guides & tooltips.
 
-### 8. 🛡️ Browser Guard (Manifest V3 Extension)
-- Native companion extension for **Google Chrome**, **Microsoft Edge**, and **Mozilla Firefox**.
-- Powered by a local Native Messaging Host (`SpectraNetworkManager.BrowserHost.exe`).
-- Zero-latency declarative blocking via Manifest V3 `declarativeNetRequest`.
-- Pre-built shields for YouTube ads, video trackers, promo cards, and annotation popups.
-- **YouTube Shorts Switch**: Optional toggle to suppress distracting YouTube Shorts feeds (defaults to off/unblocked).
-- **Element Picker DOM Shield**: Right-click any annoying web element in your browser to permanently block it with 1 click.
+### 8. 📋 Rules (`Firewall Rules` • `Quarantine` • `Firewall Blocks`)
+- **Firewall Rules**: Granular persistent application rules (direction, protocol, ports, IPv4/IPv6 CIDR/ranges) with live Windows Firewall verification (`active`, `PARTIAL`, `MISSING`) and Trusted Publisher management.
+- **Quarantine (5-Stage Active Defense Vault)**: Reversible containment across (1) Process & socket kill, (2) IFEO execution lockout, (3) Windows Service disabling, (4) Auto-start removal, and (5) Windows Firewall block — with 1-click restore and OS self-healing.
+- **Firewall Blocks**: Live Windows Filtering Platform (WFP) drop monitor with forensic drawer and 1-click Allow or Spectra AI escalation.
 
-### 9. 🧠 Spectra AI (Threat Intelligence & Chat Assistant)
-- Deep forensic inspection of executables, network telemetry, and suspicious behavior.
-- **Evidence-Based Security Engine**:
-  - Authenticode digital signature verification
-  - Windows System directory validation (`System32`, `SysWOW64`)
-  - Executable SHA-256 hash calculation and VirusTotal correlation
-  - Telemetry capability extraction (listening ports, remote endpoints, DNS queries)
-- **0–100 Risk Score & Verdicts**: Automatically categorizes targets as `🟢 SAFE`, `🔵 LOW RISK`, `🟡 SUSPICIOUS`, or `🔴 MALICIOUS`.
-- **Local Ollama Integration**: Connects to your local Ollama instance (defaulting to `127.0.0.1:11434` with models like `llama3`, `mistral`, or `phi3`) for private neural reasoning.
-- **Deterministic Offline Fallback**: Fully functional even when Ollama is offline or not installed.
-- **💬 Interactive Chat (`Ask Spectra AI`)**:
-  - Sub-tab switcher to toggle between interactive chat and past investigation records.
-  - Contextual awareness of the currently selected target.
-  - Quick prompt suggestions: `🛡️ Is this safe?`, `🌐 Why network access?`, `🚫 Safe to block?`, and `🔍 Explain publisher`.
+### 9. 🔒 Strict Mode ("Block Outbound by Default")
+- Locks Windows Firewall outbound policy to BLOCK across all profiles, permitting only explicitly allowed programs, trusted publishers, and essential Windows networking — guarded by an automatic **60-Second Safety Rollback** with live connectivity testing.
 
-### 10. 📋 Rules (Firewall Policy Manager)
-- Centralized manager for all persistent application firewall rules.
-- Side-by-side details inspector displaying executable metadata, disk footprint, SHA-256 hash, and active firewall state.
-- Supports granular rule specifications:
-  - Direction: Incoming, Outgoing, or Both.
-  - Protocol: TCP, UDP, or Any.
-  - Port Filtering: Single ports, comma-separated lists, and port ranges (e.g. `80,443,8000-8100`).
-  - IP Address Filtering: Single IPs, subnets (`10.0.0.0/8`), CIDR blocks, or IP ranges in both IPv4 and IPv6.
-- Automatically verifies that created rules exist in Windows Firewall (`active`, `PARTIAL`, `MISSING`).
-
-### 11. ☣️ Quarantine (5-Stage Active Defense Vault)
-- Military-grade isolation for untrusted, tampered, or hostile software:
-  1. **Process & Socket Kill**: Forcefully terminates all running process instances and severs active TCP connections.
-  2. **Execution Lockout (IFEO)**: Registers an Image File Execution Options debugger redirect preventing the binary from spawning again.
-  3. **Service Disabling**: Detects and stops any Windows Services hosted by the executable and sets their startup type to `Disabled`.
-  4. **Auto-Start Removal**: Disables matching entries in the Registry, Startup folder, and Task Scheduler.
-  5. **Firewall Drop**: Adds inbound and outbound Windows Firewall block rules.
-- **Safe Reversible Restore**: 1-click restoration reverses all 5 layers, restoring the program to normal operation.
-- **Self-Healing Reconciliation**: Automatically detects and heals orphaned lockouts or attempts to lock protected system components (WebView2, Ollama, Windows components).
-
-### 12. 🔒 Strict Mode ("Block Outbound by Default")
-- Switches Windows Firewall's outbound default policy to BLOCK on all network profiles.
-- Only programs with an explicit Allow rule or trusted publisher signature can communicate.
-- **60-Second Safety Rollback**: Requires user confirmation and automatic connectivity testing; if unconfirmed or connectivity drops, strict mode automatically reverts within 60 seconds.
-
-### 13. 🛡️ DNS Sinkhole (Ad & Tracker Blocker)
-- Local high-speed multithreaded DNS server preloaded with 83,000+ ad and tracking domains.
-- Pre-parsed in-memory cache ready in milliseconds on boot.
-- **1-Click System DNS Switch**: Reconfigures selected network adapters to `127.0.0.1` / `::1` with automatic backup and 60-second safety rollback.
-- Supports encrypted upstreams via **DNS-over-HTTPS (DoH)** and **DNS-over-TLS (DoT)** with health checking and automatic failover.
-- Persistent SQLite query logging (`dns-history.db`) with CSV export, domain classification, and privacy IP masking.
-- Firefox canary protection (`use-application-dns.net`) preventing browser DoH bypass.
-
-### 14. 🚫 Firewall Blocks (Diagnostic WFP Event Monitor)
-- Real-time monitor listening to Windows Filtering Platform (WFP) drop events.
-- Side-by-side forensic drawer detailing event timestamps, source and destination ports, protocols, and smart caller identification.
-- Filters out kernel loopback and noise events to highlight real application blocks.
-- 1-click buttons to immediately allow the blocked executable or launch a Spectra AI investigation.
+### 10. 🛡️ DNS (Local DNS Sinkhole & Encrypted Upstream Guard)
+- High-speed in-memory DNS sinkhole preloaded with 83,000+ ad and tracker domains, 1-click System DNS Switch with 60-second safety rollback, **DNS-over-HTTPS (DoH)** and **DNS-over-TLS (DoT)** with automatic failover, Firefox DoH canary protection, SQLite query history (`dns-history.db`), and DGA Auto-Block integration.
 
 ---
 
@@ -163,8 +102,8 @@ Version 2.0.0 represents a massive evolution into a complete, enterprise-grade p
 
 SpectraNetworkManager is built with zero-lockout safety principles:
 
-1. **PANIC Emergency Reset Button**: Available on the top bar and in the system tray menu. Instantly restores Windows Firewall outbound policy to Allow, deletes all SpectraNetworkManager firewall rules, and restores original adapter DNS configurations.
-2. **Safe Recovery Mode (`--safe`)**: Run `SpectraNetworkManager.exe --safe` (or click "SpectraNetworkManager (Safe Recovery Mode)" in the Start Menu) to immediately reset all firewall and DNS configurations offline without opening the UI.
+1. **PANIC Emergency Reset Button**: Available in Settings and in the system tray menu. Instantly restores Windows Firewall outbound policy to Allow, deletes all SpectraNetworkManager firewall rules, and restores original adapter DNS configurations.
+2. **Safe Recovery Mode (`--safe`)**: Run `SpectraNetworkManager.exe --safe` (or click **"SpectraNetworkManager (Safe Recovery Mode)"** in the Start Menu) to immediately reset all firewall, IFEO lockout, and DNS configurations offline without opening the UI.
 3. **Manual Command Prompt Recovery**:
    ```cmd
    netsh advfirewall set allprofiles firewallpolicy blockinbound,allowoutbound
@@ -177,23 +116,24 @@ SpectraNetworkManager is built with zero-lockout safety principles:
 
 ### Requirements
 - **OS**: Windows 10 (version 1809 or higher) or Windows 11 (64-bit x64).
-- **Privileges**: Administrator rights (required for Windows Filtering Platform, firewall rules, and network adapter settings).
+- **Privileges**: Administrator rights (recommended for Windows Filtering Platform, firewall rules, packet capture, QoS/download limiting, and system DNS switching).
 - **Runtime**: Self-contained (no external .NET installation required).
 
 ### Installation Methods
 1. **Production Installer**:
-   Download and run `SpectraNetworkManager-v2.0.0-Setup.exe`. Follow the guided wizard.
+   Download and run `SpectraNetworkManager-v2.6.0-Setup.exe`. Follow the guided wizard (includes an optional **Clean Install** reset option while preserving settings by default on normal upgrades).
 2. **Portable Package**:
-   Download `SpectraNetworkManager-v2.0.0-Portable.zip`, extract to any folder, and run `SpectraNetworkManager.exe` as Administrator.
+   Download `SpectraNetworkManager-v2.6.0-Portable.zip`, extract to any folder, and run `SpectraNetworkManager.exe` as Administrator.
 
 ### Automated Package Build
-To compile and package the installer and portable ZIP locally:
+To compile and package the installer, portable ZIP, and `SHA256SUMS.txt` locally:
 ```powershell
-powershell -ExecutionPolicy Bypass -File build-package.ps1 -SkipTests
+powershell -NoProfile -ExecutionPolicy Bypass -File build-package.ps1
 ```
-The output artifacts are written directly to `installer\output\`:
-- `SpectraNetworkManager-v2.0.0-Setup.exe`
-- `SpectraNetworkManager-v2.0.0-Portable.zip`
+Output artifacts are written directly to `installer\output\`:
+- `SpectraNetworkManager-v2.6.0-Setup.exe`
+- `SpectraNetworkManager-v2.6.0-Portable.zip`
+- `SHA256SUMS.txt`
 
 ---
 
@@ -210,17 +150,18 @@ The output artifacts are written directly to `installer\output\`:
    ```powershell
    dotnet build SpectraNetworkManager.sln -c Release
    ```
-5. Run automated unit tests:
+5. Run all 4 automated .NET test suites and the Browser Guard JS test suite:
    ```powershell
-   dotnet test tests/SpectraNetworkManager.Tests/SpectraNetworkManager.Tests.csproj -c Release
+   dotnet test SpectraNetworkManager.sln -c Release
+   node extensions/spectra-browser-guard/tests/test-youtube-engine.js
    ```
 
 ---
 
 ## 🔒 Privacy & Security Commitments
 
-* **100% Local Execution**: All network inspections, DNS sinkhole operations, packet dissections, and AI analyses run entirely on your PC.
-* **Zero Telemetry**: SpectraNetworkManager contains no tracking code, telemetry pings, advertising SDKs, or cloud dependencies.
+* **100% Local Execution**: All network inspections, DNS sinkhole operations, packet dissections, Sentinel baselines, and SpectraGravity AI analyses run locally on your PC.
+* **Zero Telemetry**: SpectraNetworkManager contains no tracking code, telemetry pings, advertising SDKs, or mandatory cloud dependencies.
 * **Encrypted DNS**: Outbound DNS queries use DNS-over-HTTPS or DNS-over-TLS directly with your chosen independent upstream resolver.
 * Review our complete policies in [docs/PRIVACY.md](docs/PRIVACY.md) and [docs/SECURITY.md](docs/SECURITY.md).
 

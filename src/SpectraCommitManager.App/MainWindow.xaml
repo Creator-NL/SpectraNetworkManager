@@ -1,0 +1,773 @@
+<Window x:Class="SpectraCommitManager.Desktop.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:SpectraCommitManager.Desktop"
+        Title="SpectraCommitManager — Windows Virtual Commit Inspector &amp; Helper Manager"
+        Icon="app.ico"
+        Width="1360" Height="860" MinWidth="1040" MinHeight="640"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="Segoe UI">
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Row 0: Header & Global Safety Bar -->
+        <DockPanel Grid.Row="0" Margin="0,0,0,10" LastChildFill="True">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <CheckBox x:Name="DryRunCheck" Content="🛡️ Dry-Run Mode" Margin="0,0,12,0" FontWeight="SemiBold" Foreground="{StaticResource Amber}"
+                          Checked="OnSafetyBarChanged" Unchecked="OnSafetyBarChanged"
+                          ToolTip="When enabled, all recycles and launches are simulated and logged without touching live processes." />
+                <CheckBox x:Name="KillSwitchCheck" Content="🛑 Kill Switch" Margin="0,0,14,0" FontWeight="Bold" Foreground="{StaticResource Magenta}"
+                          Checked="OnSafetyBarChanged" Unchecked="OnSafetyBarChanged"
+                          ToolTip="Immediately pauses all automated policy actions while keeping read-only monitoring running." />
+                <Button x:Name="RefreshBtn" Content="🔄 Refresh" Margin="0,0,6,0" FontWeight="SemiBold" Click="OnRefreshClick"
+                        ToolTip="Immediately refresh system commit, process tree, leak radar, and proposals." />
+                <Button x:Name="SelfTestBtn" Content="🩺 Self-Test" Margin="0,0,6,0" Foreground="{StaticResource Green}" Click="OnRunSelfTestClick"
+                        ToolTip="Run the built-in 8-check Win32/NT handle and API diagnostics self-test." />
+                <Button x:Name="BundleBtn" Content="📦 Export Bundle" Margin="0,0,6,0" Foreground="{StaticResource Amber}" Click="OnExportBundleClick"
+                        ToolTip="Export a secrets-free .zip diagnostics bundle (snapshots, X-Ray top 5, alerts, settings, log)." />
+                <Button Content="📥 Tray" Foreground="{StaticResource Muted}" Click="OnMinimizeToTrayClick" ToolTip="Hide window to system tray while keeping Radar active." />
+            </StackPanel>
+
+            <StackPanel VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="SPECTRA COMMIT MANAGER" FontFamily="Bahnschrift" FontSize="20" FontWeight="Bold" Foreground="{StaticResource Cyan}" />
+                    <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="3" Padding="6,2" Margin="10,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="v2.5 MIT • ALL PROCESSES" FontSize="10" FontWeight="Bold" Foreground="{StaticResource Green}" />
+                    </Border>
+                </StackPanel>
+                <TextBlock x:Name="ElevationBannerText" Text="Open-Source Windows Virtual Memory, Commit X-Ray &amp; Helper Lifecycle Inspector (MIT)" FontSize="11" Foreground="{StaticResource Muted}" Margin="0,2,0,0" />
+            </StackPanel>
+        </DockPanel>
+
+        <!-- Row 1: Telemetry KPI Strip -->
+        <Grid Grid.Row="1" Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.45*" />
+                <ColumnDefinition Width="8" />
+                <ColumnDefinition Width="1.2*" />
+                <ColumnDefinition Width="8" />
+                <ColumnDefinition Width="1.1*" />
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="12,9"
+                    ToolTipService.ShowDuration="25000"
+                    ToolTip="Windows Total Virtual Commit Charge vs Commit Limit (Physical RAM + Pagefile).&#x0a;High private commit on idle helpers is accounting only until Commit % nears the limit.">
+                <StackPanel>
+                    <TextBlock Text="SYSTEM COMMIT CHARGE &amp; HEADROOM" FontSize="10" FontWeight="Bold" FontFamily="Bahnschrift" Foreground="{StaticResource Cyan}" />
+                    <TextBlock Text="{Binding CommitSummaryHeadline}" FontFamily="Consolas" FontSize="12.5" FontWeight="SemiBold" Margin="0,3,0,4" />
+                    <ProgressBar Value="{Binding CommitPercent, Mode=OneWay}" Height="7" Minimum="0" Maximum="100" Foreground="{StaticResource Cyan}" Background="{StaticResource PanelAlt}" BorderThickness="0" />
+                    <TextBlock Text="{Binding HeadroomVerdict}" FontSize="11" Foreground="{StaticResource Green}" Margin="0,4,0,0" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+            </Border>
+
+            <Border Grid.Column="2" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="12,9"
+                    ToolTipService.ShowDuration="25000"
+                    ToolTip="Physical RAM in use, Windows Memory Compression (MemCompression) working set, and OS virtual memory page size.">
+                <StackPanel>
+                    <TextBlock Text="PHYSICAL RAM &amp; OS COMPRESSION" FontSize="10" FontWeight="Bold" FontFamily="Bahnschrift" Foreground="{StaticResource Green}" />
+                    <TextBlock Text="{Binding RamSummaryHeadline}" FontFamily="Consolas" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0" LineHeight="18" />
+                </StackPanel>
+            </Border>
+
+            <Border Grid.Column="4" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="12,9"
+                    ToolTipService.ShowDuration="25000"
+                    ToolTip="Safety guards read before any automated helper action:&#x0a;• User Idle prevents acting while you are actively typing/moving mouse&#x0a;• Fullscreen Guard pauses actions during games/fullscreen apps&#x0a;• Active Audio protects apps with live Core Audio sessions (voice calls/music)">
+                <StackPanel>
+                    <TextBlock Text="IDLE, AUDIO &amp; FULLSCREEN GUARDS" FontSize="10" FontWeight="Bold" FontFamily="Bahnschrift" Foreground="{StaticResource Amber}" />
+                    <TextBlock Text="{Binding SensorSummaryHeadline}" FontFamily="Consolas" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0" LineHeight="18" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- Row 2: Main 8-Tab Workspace -->
+        <TabControl x:Name="MainTabs" Grid.Row="2" SelectionChanged="OnMainTabsSelectionChanged">
+            <!-- Tab 1: Overview & App Families -->
+            <TabItem>
+                <TabItem.Header>
+                    <TextBlock Text="📊 Overview &amp; Families"
+                               ToolTip="Grouped application families, commit totals, recyclable helper counts, and non-overridable SafetyRules boundaries." />
+                </TabItem.Header>
+                <Grid Margin="6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="1.65*" />
+                        <ColumnDefinition Width="8" />
+                        <ColumnDefinition Width="1*" MinWidth="340" />
+                    </Grid.ColumnDefinitions>
+
+                    <DockPanel Grid.Column="0">
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <Button Content="➕ Add Profile" Padding="8,2" Margin="0,0,6,0" FontSize="11" Foreground="{StaticResource Cyan}" Click="OnAddCustomProfileClick"
+                                        ToolTip="Create a new custom application profile (for example: firefox, obs64) so it appears as its own family." />
+                                <Button x:Name="MarkAllSeenOverviewBtn" Content="✓ Clear NEW" Padding="8,2" FontSize="11" Foreground="{StaticResource Green}" Click="OnMarkAllSeenClick"
+                                        ToolTip="Clear the '✨ NEW' marker on all auto-discovered application families." />
+                            </StackPanel>
+                            <TextBlock Text="GROUPED APPLICATION FAMILIES (ALL RUNNING PROCESSES)" FontSize="11" FontWeight="Bold" FontFamily="Bahnschrift" Foreground="{StaticResource Cyan}" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <DataGrid x:Name="FamilyGrid" ItemsSource="{Binding FamilyRows}" IsReadOnly="True"
+                                  MouseDoubleClick="OnFamilyDoubleClick" SelectionChanged="OnFamilySelectionChanged">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="APPLICATION / PROFILE" Binding="{Binding ProfileName}" Width="155" Foreground="{StaticResource Cyan}" FontWeight="SemiBold" />
+                                <DataGridTextColumn Binding="{Binding StatusBadge}" Width="66">
+                                    <DataGridTextColumn.Header>
+                                        <TextBlock Text="STATUS" ToolTip="Origin &amp; discovery marker: Built-in preset, Auto-discovered, Custom, or ✨ NEW." />
+                                    </DataGridTextColumn.Header>
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{StaticResource Muted}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsAutoDiscovered}" Value="True">
+                                                    <Setter Property="Foreground" Value="{StaticResource Amber}" />
+                                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsNew}" Value="True">
+                                                    <Setter Property="Foreground" Value="{StaticResource Green}" />
+                                                    <Setter Property="FontWeight" Value="Bold" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </DataGridTextColumn.ElementStyle>
+                                </DataGridTextColumn>
+                                <DataGridTextColumn Header="POLICY" Binding="{Binding PolicyMode}" Width="88" />
+                                <DataGridTextColumn Binding="{Binding ProcessCount}" Width="50">
+                                    <DataGridTextColumn.Header>
+                                        <TextBlock Text="PROCS" ToolTip="Total running processes matched to this family/profile." />
+                                    </DataGridTextColumn.Header>
+                                </DataGridTextColumn>
+                                <DataGridTextColumn Binding="{Binding RecyclableHelpers}" Width="68">
+                                    <DataGridTextColumn.Header>
+                                        <TextBlock Text="HELPERS" ToolTip="Non-root helper processes not unconditionally protected by SafetyRules." />
+                                    </DataGridTextColumn.Header>
+                                </DataGridTextColumn>
+                                <DataGridTextColumn Binding="{Binding TotalPrivateCommitMb, StringFormat=F1}" Width="80" FontFamily="Consolas">
+                                    <DataGridTextColumn.Header>
+                                        <TextBlock Text="COMMIT MB" ToolTip="Total Private Virtual Commit (RAM + Pagefile/Demand-Zero reservation) across this family." />
+                                    </DataGridTextColumn.Header>
+                                </DataGridTextColumn>
+                                <DataGridTextColumn Binding="{Binding TotalWorkingSetMb, StringFormat=F1}" Width="80" FontFamily="Consolas">
+                                    <DataGridTextColumn.Header>
+                                        <TextBlock Text="RAM WS MB" ToolTip="Total resident physical Working Set (private + shared pages currently in RAM)." />
+                                    </DataGridTextColumn.Header>
+                                </DataGridTextColumn>
+                                <DataGridTextColumn Binding="{Binding TotalColdApproxMb, StringFormat=F1}" Width="76" FontFamily="Consolas">
+                                    <DataGridTextColumn.Header>
+                                        <TextBlock Text="~COLD MB" ToolTip="Approximate non-resident private commit (compressed/pagefile OR untouched demand-zero allocations)." />
+                                    </DataGridTextColumn.Header>
+                                </DataGridTextColumn>
+                                <DataGridTextColumn Header="EXECUTABLE PATH" Binding="{Binding PrimaryExecutablePath}" Width="*" MinWidth="130" FontFamily="Consolas" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </DockPanel>
+
+                    <GridSplitter Grid.Column="1" Width="8" HorizontalAlignment="Stretch" Background="Transparent" />
+
+                    <Grid Grid.Column="2">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <Border Grid.Row="0" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="12" Margin="0,0,0,8">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,6">
+                                    <Button x:Name="InspectFamilyTreeBtn" DockPanel.Dock="Right" Content="🌳 View in Tree" Padding="8,3" FontSize="11" FontWeight="SemiBold"
+                                            IsEnabled="False" Click="OnOpenSelectedFamilyInTreeClick"
+                                            ToolTip="Filter Processes &amp; Tree to this family and switch to that tab." />
+                                    <TextBlock Text="SELECTED FAMILY INSPECTOR" FontSize="11" FontWeight="Bold" FontFamily="Bahnschrift" Foreground="{StaticResource Cyan}" VerticalAlignment="Center" />
+                                </DockPanel>
+                                <TextBlock x:Name="FamilyDetailTitleText" Text="Select a family row on the left (hover for quick summary, double-click to inspect its process tree)."
+                                           FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Text}" TextWrapping="Wrap" />
+                                <TextBlock x:Name="FamilyDetailMetricsText" FontFamily="Consolas" FontSize="11" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,5,0,0" Visibility="Collapsed" />
+                                <TextBlock x:Name="FamilyDetailBaselineText" FontFamily="Consolas" FontSize="11" Foreground="{StaticResource Amber}" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed"
+                                           ToolTip="Learned steady-state helper baseline and recommended MIN COMMIT MB threshold gathered while monitoring." />
+                                <TextBox x:Name="FamilyDetailExeBox" IsReadOnly="True" BorderThickness="0" Background="Transparent" Foreground="{StaticResource Green}"
+                                         FontFamily="Consolas" FontSize="11" Padding="0" Margin="0,5,0,0" TextWrapping="Wrap" Visibility="Collapsed" />
+                                <WrapPanel x:Name="FamilyInspectorActionsPanel" Orientation="Horizontal" Margin="0,8,0,0" Visibility="Collapsed">
+                                    <Button x:Name="MarkFamilySeenBtn" Content="✓ Mark Seen" Padding="8,3" Margin="0,0,6,0" FontSize="11" Foreground="{StaticResource Green}"
+                                            Click="OnMarkSelectedFamilySeenClick" ToolTip="Clear the ✨ NEW marker on this family." />
+                                    <Button x:Name="OpenFamilyPolicyBtn" Content="🎛️ Edit Policy" Padding="8,3" Margin="0,0,6,0" FontSize="11" Foreground="{StaticResource Cyan}"
+                                            Click="OnOpenSelectedFamilyPolicyClick" ToolTip="Jump to Policies &amp; Proposals with this profile selected so you can customize thresholds and automation." />
+                                    <Button x:Name="IgnoreFamilyBtn" Content="🚫 Ignore App" Padding="8,3" FontSize="11" Foreground="{StaticResource Amber}"
+                                            Click="OnIgnoreSelectedFamilyClick" ToolTip="Hide this program from Overview families, stop proposals, and roll it back into Generic (can be un-ignored anytime in Policies &amp; Proposals)." />
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Row="1" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="12">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <StackPanel>
+                                    <TextBlock Text="HARD NON-OVERRIDABLE SAFETY BOUNDARIES" FontSize="11.5" FontWeight="Bold" FontFamily="Bahnschrift" Foreground="{StaticResource Magenta}" />
+                                    <TextBlock FontSize="11.5" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,4,0,10"
+                                               Text="SpectraCommitManager NEVER calls VirtualFreeEx or injects code into any external process. Protected OS processes, anti-cheat engines (listed read-only only), Chromium Root hosts, and active audio/voice utility services are strictly shielded from termination." />
+
+                                    <TextBlock Text="OS &amp; Host Protected Processes:" FontWeight="Bold" FontSize="11" Foreground="{StaticResource Cyan}" />
+                                    <TextBlock x:Name="ProtectedListText" FontFamily="Consolas" FontSize="11" Foreground="{StaticResource Text}" TextWrapping="Wrap" Margin="0,2,0,10" />
+
+                                    <TextBlock Text="Excluded Anti-Cheat Processes (Read-Only Only):" FontWeight="Bold" FontSize="11" Foreground="{StaticResource Amber}" />
+                                    <TextBlock x:Name="AntiCheatListText" FontFamily="Consolas" FontSize="11" Foreground="{StaticResource Text}" TextWrapping="Wrap" Margin="0,2,0,10" />
+
+                                    <TextBlock Text="Quick Tip:" FontWeight="Bold" FontSize="11" Foreground="{StaticResource Green}" />
+                                    <TextBlock Text="Hover any row for a full breakdown, click to inspect policy thresholds above, or double-click to filter and open its Processes &amp; Tree view." FontSize="11" Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Border>
+                    </Grid>
+                </Grid>
+            </TabItem>
+
+            <!-- Tab 2: Processes & Parent-Child Tree -->
+            <TabItem>
+                <TabItem.Header>
+                    <TextBlock Text="🌳 Processes &amp; Tree"
+                               ToolTip="All running Windows processes grouped by parent-child tree with live commit, RAM WS, leak rate, safety badges, and resizable inspector." />
+                </TabItem.Header>
+                <Grid Margin="6">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" MinHeight="140" />
+                        <RowDefinition Height="8" />
+                        <RowDefinition Height="124" MinHeight="68" MaxHeight="380" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <CheckBox x:Name="TreeGroupingCheck" Content="🌳 Parent ➔ Child Tree Order" IsChecked="True" Margin="0,0,12,0"
+                                      Checked="OnFilterOrTreeChanged" Unchecked="OnFilterOrTreeChanged"
+                                      ToolTip="Group child helper processes indented directly under their living parent RootHost." />
+                            <Button Content="Clear Filter" Click="OnClearFilterClick" Padding="10,4"
+                                    ToolTip="Reset filter back to 'all' running processes." />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="Filter (comma-separated, or 'all'): " Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <TextBox x:Name="ProcessFilterBox" Text="all" Width="260" TextChanged="OnProcessFilterTextChanged"
+                                     ToolTip="Filter by process name, WorkerRole (e.g. GpuHelper, Renderer), or ProfileId. Separate multiple terms with commas." />
+                        </StackPanel>
+                    </DockPanel>
+
+                    <DataGrid x:Name="ProcessesGrid" Grid.Row="1" ItemsSource="{Binding ProcessRows}" IsReadOnly="True"
+                              MouseDoubleClick="OnProcessDoubleClick" SelectionChanged="OnProcessSelectionChanged">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="PID" Binding="{Binding ProcessId}" Width="56" FontFamily="Consolas" />
+                            <DataGridTextColumn Header="PPID" Binding="{Binding ParentProcessId}" Width="56" FontFamily="Consolas" />
+                            <DataGridTextColumn Header="PROCESS / TREE" Binding="{Binding TreeLabel}" Width="175" FontFamily="Consolas" Foreground="{StaticResource Cyan}" />
+                            <DataGridTextColumn Header="ROLE &amp; SUB-TYPE" Binding="{Binding RoleDisplay}" Width="165" />
+                            <DataGridTextColumn Binding="{Binding PrivateCommitMb, StringFormat=F1}" Width="82" FontFamily="Consolas" FontWeight="SemiBold">
+                                <DataGridTextColumn.Header>
+                                    <TextBlock Text="COMMIT MB" ToolTip="Private virtual memory committed by this process." />
+                                </DataGridTextColumn.Header>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Binding="{Binding WorkingSetMb, StringFormat=F1}" Width="72" FontFamily="Consolas">
+                                <DataGridTextColumn.Header>
+                                    <TextBlock Text="WS MB" ToolTip="Resident physical RAM Working Set (includes shared pages)." />
+                                </DataGridTextColumn.Header>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Binding="{Binding NotResidentApproxMb, StringFormat=F1}" Width="76" FontFamily="Consolas">
+                                <DataGridTextColumn.Header>
+                                    <TextBlock Text="~COLD MB" ToolTip="Rough non-resident private commit (Private Commit minus Working Set). Double-click row for exact VirtualQueryEx X-Ray." />
+                                </DataGridTextColumn.Header>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Binding="{Binding Delta15mDisplay}" Width="66" FontFamily="Consolas" Foreground="{StaticResource Amber}">
+                                <DataGridTextColumn.Header>
+                                    <TextBlock Text="15M Δ" ToolTip="Change in Private Commit over the last 15 minutes." />
+                                </DataGridTextColumn.Header>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Binding="{Binding LeakRateDisplay}" Width="70" FontFamily="Consolas" Foreground="{StaticResource Magenta}">
+                                <DataGridTextColumn.Header>
+                                    <TextBlock Text="LEAK/HR" ToolTip="Linear regression commit growth estimate in MB/hour." />
+                                </DataGridTextColumn.Header>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Binding="{Binding EligibilityBadge}" Width="88" FontWeight="Bold">
+                                <DataGridTextColumn.Header>
+                                    <TextBlock Text="SAFETY" ToolTip="SafetyRules verdict: PROTECTED, ANTI-CHEAT, OS PROTECTED, PPL/DENIED, MANUAL, or AUTO-OK." />
+                                </DataGridTextColumn.Header>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="POLICY REASON" Binding="{Binding RecycleNote}" Width="*" MinWidth="240" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+
+                    <GridSplitter Grid.Row="2" Height="8" HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                                  ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" Cursor="SizeNS"
+                                  Background="#141C2E" BorderBrush="{StaticResource Line}" BorderThickness="0,1"
+                                  ToolTip="Drag up or down to resize the Selected Process Inspector panel." />
+
+                    <Border x:Name="ProcessInspectorBorder" Grid.Row="3" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10,8"
+                            ToolTipService.ShowDuration="25000"
+                            ToolTip="Selected Process Inspector: displays full unclipped safety reasoning, memory/growth telemetry, and copyable executable/command-line paths. Drag the splitter bar above to resize.">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <StackPanel>
+                                <TextBlock x:Name="ProcessDetailHeaderText"
+                                           Text="SELECTED PROCESS INSPECTOR  •  Select any row to view full policy reason, growth deltas, executable path, and command line (double-click to open Commit X-Ray)."
+                                           FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource Cyan}" TextWrapping="Wrap"
+                                           ToolTip="Process identity (Name, PID, PPID status), classified WorkerRole, matched AppProfile, and SafetyRules eligibility badge." />
+                                <TextBlock x:Name="ProcessDetailMetricsText" FontFamily="Consolas" FontSize="11" Foreground="{StaticResource Text}" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed"
+                                           ToolTip="Private Commit vs physical RAM Working Set vs ~Cold approximation, CPU time, local start time, 5m/15m/Session deltas, and Leak/hr slope." />
+                                <TextBlock x:Name="ProcessDetailReasonText" FontSize="11" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed"
+                                           ToolTip="Full SafetyRules explanation for why this process is protected, manual-only, or eligible for helper recycling." />
+                                <TextBox x:Name="ProcessDetailPathsBox" IsReadOnly="True" BorderThickness="0" Background="Transparent" Foreground="{StaticResource Green}"
+                                         FontFamily="Consolas" FontSize="10.5" Padding="0" Margin="0,4,0,0" TextWrapping="Wrap" Visibility="Collapsed"
+                                         ToolTip="Full executable path and NtQuery/PEB command-line arguments (selectable for copy/paste)." />
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Border>
+
+                    <WrapPanel Grid.Row="4" Margin="0,8,0,0" Orientation="Horizontal">
+                        <Button Content="🔬 Commit X-Ray (Selected)" Margin="0,0,8,0" FontWeight="SemiBold" Click="OnScanSelectedXRayClick"
+                                ToolTip="Run a read-only VirtualQueryEx + QueryWorkingSetEx memory map scan on the selected process (or double-click any row)." />
+                        <Button Content="✨ Ask SpectraGravity AI" Margin="0,0,8,0" Foreground="{StaticResource Cyan}" FontWeight="SemiBold" Click="OnAskSpectraGravityClick"
+                                ToolTip="Analyze this process's commit charge &amp; regions using local SpectraGravity AI Core (http://127.0.0.1:8080) or Offline Deterministic Advisor." />
+                        <Button Content="♻️ Recycle Selected Helper..." Margin="0,0,8,0" Foreground="{StaticResource Magenta}" FontWeight="SemiBold" Click="OnManualRecycleClick"
+                                ToolTip="Safely recycle a non-root helper (GpuHelper, Utility, or Renderer with confirmation). Honors Dry-Run Mode and SafetyRules." />
+                        <Button Content="🔄 Graceful Exit &amp; Relaunch Under Diet..." Margin="0,0,8,0" Foreground="{StaticResource Green}" Click="OnGracefulRestartFromProcessClick"
+                                ToolTip="Send WM_CLOSE gracefully to a RootHost and relaunch with Chromium/Electron Diet flags." />
+                        <Button Content="🔕 Snooze App Leak Alerts" Margin="0,0,8,0" Foreground="{StaticResource Amber}" Click="OnSnoozeSelectedProcessClick"
+                                ToolTip="Silence Leak Radar alerts and automatic proposals for this process name." />
+                        <Button Content="🎛️ Create / Edit Profile" Margin="0,0,8,0" Foreground="{StaticResource Cyan}" Click="OnCreateOrOpenProcessProfileClick"
+                                ToolTip="Open this process's AppProfile in Policies &amp; Proposals (creates a new profile automatically if it is currently under Generic)." />
+                        <Button Content="🚫 Ignore Program" Foreground="{StaticResource Muted}" Click="OnIgnoreSelectedProcessClick"
+                                ToolTip="Mark this program as Ignored (Policy Off, rolled back into Generic in Overview)." />
+                    </WrapPanel>
+                </Grid>
+            </TabItem>
+
+            <!-- Tab 3: Commit X-Ray & Compare -->
+            <TabItem>
+                <TabItem.Header>
+                    <TextBlock Text="🔬 Commit X-Ray"
+                               ToolTip="Read-only VirtualQueryEx + QueryWorkingSetEx region map showing Hot RAM vs Not-Resident commit, baseline comparisons, and SpectraGravity AI explanations." />
+                </TabItem.Header>
+                <Grid Margin="6">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                        <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <CheckBox x:Name="OptInZeroScanCheck" Content="⚡ Zero-Page Scan (Resident Only, Capped)" Margin="0,0,10,0" Foreground="{StaticResource Amber}"
+                                      Checked="OnOptInZeroScanChecked" ToolTip="Reads ONLY resident pages up to cap to count 0x00 pages; never faults cold pages in." />
+                            <Button x:Name="AskAiXRayBtn" Content="✨ Explain with SpectraGravity" Margin="0,0,6,0" Foreground="{StaticResource Cyan}" FontWeight="SemiBold" Click="OnAskSpectraGravityClick"
+                                    ToolTip="Send the active X-Ray breakdown &amp; top regions to local SpectraGravity AI Core (http://127.0.0.1:8080) or Offline Deterministic Advisor." />
+                            <Button x:Name="LaunchSgBtn" Content="🚀 Launch SpectraGravity" Margin="0,0,6,0" Foreground="{StaticResource Magenta}" Visibility="Collapsed" Click="OnLaunchSpectraGravityClick"
+                                    ToolTip="Launch the local SpectraGravity desktop app so AI explanations run on your local LLM." />
+                            <Button Content="🔬 Batch Scan Top 5" Margin="0,0,6,0" Click="OnBatchScanTop5Click"
+                                    ToolTip="Run read-only Commit X-Ray across the top 5 non-protected processes by private commit." />
+                            <Button Content="📌 Pin Baseline" Margin="0,0,6,0" Click="OnPinXRayBaselineClick" Foreground="{StaticResource Green}"
+                                    ToolTip="Pin the current X-Ray report as a baseline for before/after comparison." />
+                            <Button Content="⚖️ Compare vs Pin" Click="OnCompareXRayClick" Foreground="{StaticResource Magenta}"
+                                    ToolTip="Compare the current X-Ray report against the pinned baseline." />
+                        </WrapPanel>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="VIRTUAL ADDRESS SPACE X-RAY (READ-ONLY)" FontFamily="Bahnschrift" FontSize="12" FontWeight="Bold" Foreground="{StaticResource Cyan}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="SpectraGravityStatusText" Text="  •  SpectraGravity: Checking..." FontSize="11" Foreground="{StaticResource Muted}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </DockPanel>
+
+                    <Border Grid.Row="1" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="12" Margin="0,0,0,8">
+                        <TextBlock x:Name="XRaySummaryText" FontFamily="Consolas" FontSize="12" TextWrapping="Wrap"
+                                   Text="Select or double-click a process on the Processes tab (or click 'Batch Scan Top 5'). Note: 'Not in Working Set' includes standby/modified/compressed/pagefile AND never-touched demand-zero allocations." />
+                    </Border>
+
+                    <Border x:Name="AiDiagnosisBorder" Grid.Row="2" Visibility="Collapsed" Background="#101B29" BorderBrush="{StaticResource Cyan}" BorderThickness="1" CornerRadius="4" Padding="10" Margin="0,0,0,8">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Top" x:Name="AiDiagnosisHeaderText" Text="✨ SPECTRAGRAVITY COMMIT ADVISOR" FontSize="10.5" FontWeight="Bold" FontFamily="Bahnschrift" Foreground="{StaticResource Cyan}" Margin="0,0,0,4" />
+                            <TextBox x:Name="AiDiagnosisBox" IsReadOnly="True" BorderThickness="0" Background="Transparent" Foreground="{StaticResource Text}" FontFamily="Segoe UI" FontSize="12" TextWrapping="Wrap" MaxHeight="145" VerticalScrollBarVisibility="Auto" />
+                        </DockPanel>
+                    </Border>
+
+                    <DataGrid x:Name="XRayRegionsGrid" Grid.Row="3" ItemsSource="{Binding XRayRegions}" IsReadOnly="True" SelectionChanged="OnXRayRegionSelectionChanged">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="BASE ADDRESS" Binding="{Binding BaseAddress, StringFormat=0x{0:X12}}" Width="150" FontFamily="Consolas" Foreground="{StaticResource Cyan}" />
+                            <DataGridTextColumn Header="SIZE MB" Binding="{Binding SizeMb, StringFormat=F2}" Width="95" FontFamily="Consolas" FontWeight="SemiBold" />
+                            <DataGridTextColumn Header="TYPE" Binding="{Binding Kind}" Width="90" />
+                            <DataGridTextColumn Header="PROTECTION" Binding="{Binding Protection}" Width="210" FontFamily="Consolas" />
+                            <DataGridTextColumn Header="HOT RAM (BYTES)" Binding="{Binding ResidentBytes, StringFormat=N0}" Width="140" FontFamily="Consolas" Foreground="{StaticResource Green}" />
+                            <DataGridTextColumn Header="NOT-RESIDENT (BYTES)" Binding="{Binding NotResidentBytes, StringFormat=N0}" Width="155" FontFamily="Consolas" Foreground="{StaticResource Amber}" />
+                            <DataGridTextColumn Header="ZERO-PAGE RATIO" Binding="{Binding ZeroPageRatio, StringFormat=P1}" Width="*" FontFamily="Consolas" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+
+                    <Border Grid.Row="4" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10,7" Margin="0,8,0,0">
+                        <TextBlock x:Name="RegionDetailText" FontFamily="Consolas" FontSize="11" Foreground="{StaticResource Muted}" TextWrapping="Wrap"
+                                   Text="Select or hover a memory region above to inspect its exact address span, protection flags, and Hot RAM vs Not-Resident split." />
+                    </Border>
+                </Grid>
+            </TabItem>
+
+            <!-- Tab 4: Leak Radar -->
+            <TabItem>
+                <TabItem.Header>
+                    <TextBlock Text="📡 Leak Radar"
+                               ToolTip="Time-series commit growth &amp; dormant slab detector using rolling linear regression across all sampled processes." />
+                </TabItem.Header>
+                <Grid Margin="6">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button Content="🔬 Commit X-Ray (Selected)" Margin="0,0,6,0" Foreground="{StaticResource Cyan}" FontWeight="SemiBold" Click="OnXRaySelectedAlertClick"
+                                    ToolTip="Jump to Commit X-Ray for the selected alert's PID (or double-click any alert row)." />
+                            <Button Content="🔕 Snooze Selected App" Margin="0,0,6,0" Foreground="{StaticResource Amber}" Click="OnSnoozeSelectedAlertClick"
+                                    ToolTip="Mute leak alerts and auto-proposals for the selected app name." />
+                            <Button Content="Clear Snoozed List" Click="OnClearSnoozeClick"
+                                    ToolTip="Restore leak alerts for all previously snoozed apps." />
+                        </StackPanel>
+                        <TextBlock Text="TIME-SERIES COMMIT GROWTH &amp; DORMANT SLAB DETECTOR (ALL PROCESSES SAMPLED)"
+                                   FontFamily="Bahnschrift" FontSize="12" FontWeight="Bold" Foreground="{StaticResource Cyan}" VerticalAlignment="Center" />
+                    </DockPanel>
+
+                    <DataGrid x:Name="LeakAlertsGrid" Grid.Row="1" ItemsSource="{Binding LeakAlertRows}" IsReadOnly="True"
+                              MouseDoubleClick="OnLeakAlertDoubleClick" SelectionChanged="OnLeakAlertSelectionChanged">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="SEVERITY" Binding="{Binding Severity}" Width="85" FontWeight="Bold" Foreground="{StaticResource Magenta}" />
+                            <DataGridTextColumn Header="PID" Binding="{Binding ProcessId}" Width="65" FontFamily="Consolas" />
+                            <DataGridTextColumn Header="PROCESS" Binding="{Binding ProcessName}" Width="145" Foreground="{StaticResource Cyan}" FontWeight="SemiBold" />
+                            <DataGridTextColumn Header="ROLE" Binding="{Binding Role}" Width="105" />
+                            <DataGridTextColumn Header="COMMIT MB" Binding="{Binding CurrentCommitMb, StringFormat=F1}" Width="90" FontFamily="Consolas" />
+                            <DataGridTextColumn Header="WS MB" Binding="{Binding WorkingSetMb, StringFormat=F1}" Width="80" FontFamily="Consolas" />
+                            <DataGridTextColumn Header="5M Δ" Binding="{Binding Delta5mMb, StringFormat=F1}" Width="75" FontFamily="Consolas" />
+                            <DataGridTextColumn Header="15M Δ" Binding="{Binding Delta15mMb, StringFormat=F1}" Width="75" FontFamily="Consolas" />
+                            <DataGridTextColumn Header="RATE MB/HR" Binding="{Binding EstimatedLeakMbPerHour, StringFormat=F0}" Width="95" FontFamily="Consolas" Foreground="{StaticResource Amber}" />
+                            <DataGridTextColumn Header="REASON" Binding="{Binding Reason}" Width="*" MinWidth="220" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+
+                    <Border Grid.Row="2" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10,7" Margin="0,8,0,0">
+                        <StackPanel>
+                            <TextBlock x:Name="AlertDetailHeaderText" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource Cyan}"
+                                       Text="SELECTED LEAK ALERT DETAILS  •  Select or hover an alert above to inspect its full growth history and reason (double-click to run Commit X-Ray)." />
+                            <TextBlock x:Name="AlertDetailBodyText" FontFamily="Consolas" FontSize="11" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,3,0,0" Visibility="Collapsed" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </TabItem>
+
+            <!-- Tab 5: Policy Proposals & App Profiles -->
+            <TabItem>
+                <TabItem.Header>
+                    <TextBlock Text="🛡️ Policies &amp; Proposals"
+                               ToolTip="Review pending Propose-and-Notify helper recycles and customize per-app thresholds, cooldowns, and automation modes." />
+                </TabItem.Header>
+                <Grid Margin="6">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="1*" />
+                        <RowDefinition Height="8" />
+                        <RowDefinition Height="1.3*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Top: Pending Propose-and-Notify Actions -->
+                    <DockPanel Grid.Row="0">
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <Button Content="🔬 X-Ray Selected" Margin="0,0,6,0" Foreground="{StaticResource Cyan}" FontWeight="SemiBold" Click="OnXRaySelectedProposalClick"
+                                        ToolTip="Open the selected proposal target PID in Commit X-Ray to inspect hot vs cold private commit." />
+                                <Button Content="✅ Approve &amp; Execute Selected" Margin="0,0,6,0" Foreground="{StaticResource Green}" FontWeight="Bold" Click="OnApproveProposalClick"
+                                        ToolTip="Confirm and recycle the selected helper process (or open Commit X-Ray for a Native advisory; respects Dry-Run Mode and SafetyRules)." />
+                                <Button Content="✕ Ignore Selected" Foreground="{StaticResource Muted}" Click="OnIgnoreProposalClick"
+                                        ToolTip="Dismiss this proposal for the current process instance." />
+                            </StackPanel>
+                            <TextBlock Text="PENDING PROPOSE-AND-NOTIFY ACTIONS (DEFAULT POLICY MODE)" FontFamily="Bahnschrift" FontSize="11.5" FontWeight="Bold" Foreground="{StaticResource Amber}" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <Border DockPanel.Dock="Bottom" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="8,5" Margin="0,6,0,0">
+                            <TextBlock x:Name="ProposalDetailText" FontSize="11" Foreground="{StaticResource Muted}" TextWrapping="Wrap"
+                                       Text="Select or hover a pending proposal above to inspect its full reason and target details." />
+                        </Border>
+                        <DataGrid x:Name="ProposalsGrid" ItemsSource="{Binding ProposalRows}" IsReadOnly="True"
+                                  MouseDoubleClick="OnProposalDoubleClick" SelectionChanged="OnProposalSelectionChanged">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="PROFILE" Binding="{Binding ProfileId}" Width="125" Foreground="{StaticResource Cyan}" />
+                                <DataGridTextColumn Header="PROCESS" Binding="{Binding Target.ProcessName}" Width="135" FontWeight="SemiBold" />
+                                <DataGridTextColumn Header="PID" Binding="{Binding Target.ProcessId}" Width="65" FontFamily="Consolas" />
+                                <DataGridTextColumn Header="ROLE" Binding="{Binding Target.Role}" Width="105" />
+                                <DataGridTextColumn Header="COMMIT MB" Binding="{Binding Target.PrivateCommitMb, StringFormat=F1}" Width="90" FontFamily="Consolas" />
+                                <DataGridTextColumn Header="WS MB" Binding="{Binding Target.WorkingSetMb, StringFormat=F1}" Width="80" FontFamily="Consolas" />
+                                <DataGridTextColumn Header="REASON" Binding="{Binding Reason}" Width="*" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </DockPanel>
+
+                    <GridSplitter Grid.Row="1" Height="8" HorizontalAlignment="Stretch" Background="Transparent" />
+
+                    <!-- Bottom: Editable App Profiles -->
+                    <DockPanel Grid.Row="2">
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                            <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <Button x:Name="AiTuneProfileBtn" Content="✨ AI Tune" Margin="0,0,6,0" Padding="9,4" Foreground="{StaticResource Cyan}" FontWeight="Bold" Click="OnAiTuneProfileClick"
+                                        ToolTip="Ask local SpectraGravity AI Core (or Offline Advisor) to interpret the selected profile's learned baseline and recommend MIN COMMIT MB + Policy Mode." />
+                                <Button x:Name="ApplyRecProfileBtn" Content="🎯 Apply Rec" Margin="0,0,6,0" Padding="9,4" Foreground="{StaticResource Green}" FontWeight="SemiBold" Click="OnApplyRecommendedThresholdClick"
+                                        ToolTip="Apply the learned recommended MIN COMMIT MB threshold (and suggested Policy Mode) to the selected profile." />
+                                <Button Content="➕ Add" Margin="0,0,6,0" Padding="9,4" Foreground="{StaticResource Green}" Click="OnAddCustomProfileClick"
+                                        ToolTip="Add a new custom application profile by executable name (for example: firefox, obs64)." />
+                                <Button Content="✓ Clear NEW" Margin="0,0,6,0" Padding="9,4" Foreground="{StaticResource Amber}" Click="OnMarkAllSeenClick"
+                                        ToolTip="Clear the ✨ NEW marker across all auto-discovered profiles." />
+                                <Button Content="🚫 Ignore" Margin="0,0,6,0" Padding="9,4" Foreground="{StaticResource Muted}" Click="OnToggleIgnoreSelectedProfileClick"
+                                        ToolTip="Toggle whether the selected profile is ignored (sets Policy Mode to Off and hides it from Overview)." />
+                                <Button Content="🗑️ Delete" Margin="0,0,6,0" Padding="9,4" Foreground="{StaticResource Red}" Click="OnDeleteCustomProfileClick"
+                                        ToolTip="Delete a selected auto-discovered or custom profile (built-in presets cannot be deleted)." />
+                                <Button Content="💾 Save" Foreground="{StaticResource Cyan}" Padding="10,4" FontWeight="Bold" Click="OnSaveProfilesClick"
+                                        ToolTip="Persist all modified profile thresholds, policy modes, ignored flags, and caps to profiles.json (also clears ✨ NEW markers)." />
+                            </WrapPanel>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="PER-APP PROFILES &amp; LEARNED BASELINES" FontFamily="Bahnschrift" FontSize="11.5" FontWeight="Bold" Foreground="{StaticResource Cyan}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                                <TextBlock Text="Filter:" Foreground="{StaticResource Muted}" FontSize="11" VerticalAlignment="Center" Margin="0,0,5,0" />
+                                <ComboBox x:Name="ProfileFilterCombo" Width="155" SelectedIndex="0" SelectionChanged="OnProfileFilterSelectionChanged"
+                                          ToolTip="Filter between all profiles, recyclable Chromium/Gecko helpers, Native monitor profiles, or active (non-ignored) profiles.">
+                                    <ComboBoxItem Content="All Profiles" />
+                                    <ComboBoxItem Content="Helpers (Chromium/Gecko)" />
+                                    <ComboBoxItem Content="Native / Monitor" />
+                                    <ComboBoxItem Content="Hide Ignored" />
+                                </ComboBox>
+                            </StackPanel>
+                        </DockPanel>
+                        <Border DockPanel.Dock="Bottom" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="8,5" Margin="0,6,0,0">
+                            <StackPanel>
+                                <TextBlock x:Name="ProfileDetailText" FontFamily="Consolas" FontSize="11" Foreground="{StaticResource Muted}" TextWrapping="Wrap"
+                                           Text="Select or hover a profile above to view its learned baseline, matching rules, and Commit Diet flags." />
+                                <Border x:Name="AiProfileAdviceBorder" Visibility="Collapsed" Background="#101B29" BorderBrush="{StaticResource Cyan}" BorderThickness="1" CornerRadius="3" Padding="8,6" Margin="0,6,0,0">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Top" x:Name="AiProfileAdviceHeaderText" Text="✨ SPECTRAGRAVITY PROFILE TUNING ADVICE" FontSize="10.5" FontWeight="Bold" FontFamily="Bahnschrift" Foreground="{StaticResource Cyan}" Margin="0,0,0,3" />
+                                        <TextBox x:Name="AiProfileAdviceBox" IsReadOnly="True" BorderThickness="0" Background="Transparent" Foreground="{StaticResource Text}" FontFamily="Segoe UI" FontSize="11.5" Padding="0" TextWrapping="Wrap" MaxHeight="110" VerticalScrollBarVisibility="Auto" />
+                                    </DockPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                        <DataGrid x:Name="ProfilesGrid" ItemsSource="{Binding ProfileRows}" SelectionChanged="OnProfileSelectionChanged">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="APP PROFILE" Binding="{Binding DisplayName}" Width="140" IsReadOnly="True" Foreground="{StaticResource Cyan}" FontWeight="SemiBold" />
+                                <DataGridTextColumn Header="STATUS" Binding="{Binding StatusDisplay}" Width="74" IsReadOnly="True">
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{StaticResource Muted}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsAutoDiscovered}" Value="True">
+                                                    <Setter Property="Foreground" Value="{StaticResource Amber}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsNew}" Value="True">
+                                                    <Setter Property="Foreground" Value="{StaticResource Green}" />
+                                                    <Setter Property="FontWeight" Value="Bold" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsIgnored}" Value="True">
+                                                    <Setter Property="Foreground" Value="{StaticResource Red}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </DataGridTextColumn.ElementStyle>
+                                </DataGridTextColumn>
+                                <DataGridTextColumn Header="ENGINE" Binding="{Binding EngineDisplay}" Width="72" IsReadOnly="True" Foreground="{StaticResource Cyan}" />
+                                <DataGridTextColumn Header="PROCESS NAMES" Binding="{Binding ProcessNamesCsv, UpdateSourceTrigger=PropertyChanged}" Width="125" />
+                                <DataGridTemplateColumn Header="POLICY MODE" Width="122">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <ComboBox ItemsSource="{x:Static local:MainWindow.AvailablePolicyModes}"
+                                                      SelectedItem="{Binding Mode, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                                <DataGridTextColumn Binding="{Binding BaselineSummary}" Width="215" IsReadOnly="True" FontFamily="Consolas" Foreground="{StaticResource Amber}">
+                                    <DataGridTextColumn.Header>
+                                        <TextBlock Text="LEARNED BASELINE" ToolTip="Steady-state helper commit average, peak, and recommended MIN COMMIT MB gathered automatically over time." />
+                                    </DataGridTextColumn.Header>
+                                </DataGridTextColumn>
+                                <DataGridCheckBoxColumn Header="IGNORED" Binding="{Binding IsIgnored, UpdateSourceTrigger=PropertyChanged}" Width="62" />
+                                <DataGridTextColumn Header="MIN COMMIT" Binding="{Binding HelperRecycleThresholdMb, UpdateSourceTrigger=PropertyChanged}" Width="86" FontFamily="Consolas" />
+                                <DataGridTextColumn Header="IDLE M" Binding="{Binding MinIdleMinutes, UpdateSourceTrigger=PropertyChanged}" Width="58" FontFamily="Consolas" />
+                                <DataGridTextColumn Header="COOLDOWN" Binding="{Binding CooldownMinutes, UpdateSourceTrigger=PropertyChanged}" Width="78" FontFamily="Consolas" />
+                                <DataGridTextColumn Header="CAP" Binding="{Binding DailyActionCap, UpdateSourceTrigger=PropertyChanged}" Width="50" FontFamily="Consolas" />
+                                <DataGridCheckBoxColumn Header="AUTO GPU" Binding="{Binding AllowAutoGpuHelper, UpdateSourceTrigger=PropertyChanged}" Width="70" />
+                                <DataGridCheckBoxColumn Header="AUTO UTIL" Binding="{Binding AllowAutoUtilityHelper, UpdateSourceTrigger=PropertyChanged}" Width="72" />
+                                <DataGridTextColumn Header="JOB CAP" Binding="{Binding JobCommitCeilingMb, UpdateSourceTrigger=PropertyChanged}" Width="68" FontFamily="Consolas" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </DockPanel>
+                </Grid>
+            </TabItem>
+
+            <!-- Tab 6: Commit Diet Launcher -->
+            <TabItem>
+                <TabItem.Header>
+                    <TextBlock Text="🥗 Commit Diet Launcher"
+                               ToolTip="Launch or gracefully restart Chromium/Electron apps with V8 heap caps, shader cache flags, and optional Win32 Job Object ceilings." />
+                </TabItem.Header>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10">
+                    <StackPanel MaxWidth="860" HorizontalAlignment="Left">
+                        <TextBlock Text="COMMIT DIET APP LAUNCHER &amp; JOB OBJECT CEILING" FontFamily="Bahnschrift" FontSize="13" FontWeight="Bold" Foreground="{StaticResource Cyan}" />
+                        <Border Background="#1D1626" BorderBrush="{StaticResource Magenta}" BorderThickness="1" CornerRadius="4" Padding="10,8" Margin="0,6,0,12">
+                            <TextBlock TextWrapping="Wrap" FontSize="11.5" Foreground="{StaticResource Amber}"
+                                       Text="⚠️ Job Object commit ceilings do NOT shrink memory cleanly — once hit, allocations fail and V8 / Chromium helpers may crash instead of compacting. Use high ceilings only as a runaway safety guard, and test flags individually per app." />
+                        </Border>
+
+                        <TextBlock Text="Select Profile:" Foreground="{StaticResource Muted}" FontSize="11" />
+                        <ComboBox x:Name="DietProfileCombo" Width="320" HorizontalAlignment="Left" Margin="0,3,0,10" SelectionChanged="OnDietProfileSelectionChanged" />
+
+                        <TextBlock Text="Executable Path (.exe):" Foreground="{StaticResource Muted}" FontSize="11" />
+                        <DockPanel Margin="0,3,0,10">
+                            <Button DockPanel.Dock="Right" Content="Browse..." Margin="8,0,0,0" Click="OnBrowseDietExeClick" />
+                            <TextBox x:Name="DietExePathBox" FontFamily="Consolas" />
+                        </DockPanel>
+
+                        <TextBlock Text="Toggle Individual Chromium / Electron Diet Flags (Chromium/Electron apps only):" Foreground="{StaticResource Muted}" FontSize="11" Margin="0,0,0,4" />
+                        <WrapPanel Orientation="Vertical" Margin="0,0,0,6">
+                            <CheckBox x:Name="FlagV8HeapCheck" Content="--js-flags=--max-old-space-size=512 (Cap V8 JS heap to 512 MB)" IsChecked="True" Margin="0,2" />
+                            <CheckBox x:Name="FlagGpuCacheCheck" Content="--disable-gpu-shader-disk-cache (Reduce GPU helper shader staging commit)" IsChecked="True" Margin="0,2" />
+                            <CheckBox x:Name="FlagRendererLimitCheck" Content="--renderer-process-limit=4 (Cap Chromium tab renderers to 4; GPU/Utility/Audio PIDs still spawn)" IsChecked="False" Margin="0,2"
+                                      ToolTip="Applies to Chromium/Electron apps only. Caps tab renderer processes to 4; GPU, Network, Audio, Storage, and Crashpad helpers still spawn separately." />
+                        </WrapPanel>
+                        <Border x:Name="DietEngineNoticeBorder" Visibility="Collapsed" Background="#16212D" BorderBrush="{StaticResource Cyan}" BorderThickness="1" CornerRadius="4" Padding="10,8" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock x:Name="DietEngineNoticeText" TextWrapping="Wrap" FontSize="11.5" Foreground="{StaticResource Cyan}" />
+                                <StackPanel x:Name="FirefoxDietActionsPanel" Visibility="Collapsed" Margin="0,8,0,0">
+                                    <WrapPanel Orientation="Horizontal">
+                                        <Button Content="🦊 Apply Firefox Process Cap (4 / 1)" Padding="10,5" FontWeight="SemiBold" Foreground="{StaticResource Green}" Margin="0,0,8,0"
+                                                ToolTip="Writes dom.ipc.processCount=4 and dom.ipc.processCount.webIsolated=1 into your Firefox profile user.js (creates a .bak backup). Restart Firefox to apply."
+                                                Click="OnApplyFirefoxDietClick" />
+                                        <Button Content="↩️ Restore Firefox Default" Padding="10,5" Foreground="{StaticResource Amber}"
+                                                ToolTip="Removes SpectraCommitManager's user.js block (and clears cached entries from prefs.js when Firefox is closed)."
+                                                Click="OnRemoveFirefoxDietClick" />
+                                    </WrapPanel>
+                                    <TextBlock x:Name="FirefoxCapStatusText" Margin="0,6,0,0" FontFamily="Consolas" FontSize="11" Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <DockPanel Margin="0,0,0,14">
+                            <StackPanel Orientation="Horizontal" Margin="0,0,20,0">
+                                <TextBlock Text="Custom Flags:" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                <TextBox x:Name="DietCustomFlagsBox" Width="300" FontFamily="Consolas" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Job Per-Process Cap (MB, 0=off):" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                <TextBox x:Name="DietJobCapBox" Text="0" Width="90" FontFamily="Consolas" />
+                            </StackPanel>
+                        </DockPanel>
+
+                        <WrapPanel Orientation="Horizontal">
+                            <Button Content="🚀 Launch Executable Under Diet" Padding="14,7" FontWeight="Bold" Foreground="{StaticResource Green}" Margin="0,0,10,0" Click="OnLaunchUnderDietClick" />
+                            <Button Content="🔄 Graceful Exit &amp; Relaunch Running Root" Padding="14,7" FontWeight="SemiBold" Foreground="{StaticResource Cyan}" Click="OnGracefulRelaunchRunningClick" />
+                        </WrapPanel>
+                        <TextBlock x:Name="DietStatusText" Margin="0,10,0,0" FontFamily="Consolas" FontSize="11.5" Foreground="{StaticResource Amber}" TextWrapping="Wrap" />
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- Tab 7: Action Log -->
+            <TabItem>
+                <TabItem.Header>
+                    <TextBlock Text="📜 Action Log"
+                               ToolTip="Append-only JSONL audit log of simulated (Dry-Run) and live helper recycles, graceful restarts, and before/after commit savings." />
+                </TabItem.Header>
+                <DockPanel Margin="6">
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <Button DockPanel.Dock="Right" Content="🔄 Reload Log" Click="OnReloadActionLogClick"
+                                ToolTip="Reload recent audit entries from action-log.jsonl." />
+                        <TextBlock Text="APPEND-ONLY ACTION AUDIT LOG (action-log.jsonl)" FontFamily="Bahnschrift" FontSize="12" FontWeight="Bold" Foreground="{StaticResource Cyan}" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <Border DockPanel.Dock="Bottom" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10,7" Margin="0,8,0,0">
+                        <StackPanel>
+                            <TextBlock x:Name="ActionDetailHeaderText" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource Cyan}"
+                                       Text="SELECTED ACTION LOG ENTRY  •  Select or hover an entry above to view its full unclipped audit message and PID details." />
+                            <TextBox x:Name="ActionDetailMessageBox" IsReadOnly="True" BorderThickness="0" Background="Transparent" Foreground="{StaticResource Text}"
+                                     FontFamily="Consolas" FontSize="11" Padding="0" Margin="0,3,0,0" TextWrapping="Wrap" MaxHeight="56" VerticalScrollBarVisibility="Auto" Visibility="Collapsed" />
+                        </StackPanel>
+                    </Border>
+                    <DataGrid x:Name="ActionLogGrid" ItemsSource="{Binding ActionLogRows}" IsReadOnly="True" SelectionChanged="OnActionLogSelectionChanged">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="TIME (UTC)" Binding="{Binding TimestampUtc, StringFormat=yyyy-MM-dd HH:mm:ss}" Width="140" FontFamily="Consolas" />
+                            <DataGridTextColumn Header="DRY" Binding="{Binding DryRun}" Width="55" />
+                            <DataGridTextColumn Header="OK" Binding="{Binding Success}" Width="50" />
+                            <DataGridTextColumn Header="ACTION" Binding="{Binding ActionName}" Width="165" Foreground="{StaticResource Cyan}" />
+                            <DataGridTextColumn Header="TARGET" Binding="{Binding TargetProcessName}" Width="125" FontWeight="SemiBold" />
+                            <DataGridTextColumn Header="PID" Binding="{Binding TargetProcessId}" Width="65" FontFamily="Consolas" />
+                            <DataGridTextColumn Header="BEFORE MB" Binding="{Binding CommitBeforeMb, StringFormat=F1}" Width="85" FontFamily="Consolas" />
+                            <DataGridTextColumn Header="AFTER MB" Binding="{Binding CommitAfterMb, StringFormat=F1}" Width="85" FontFamily="Consolas" />
+                            <DataGridTextColumn Header="SAVED MB" Binding="{Binding SavedMb, StringFormat=F1}" Width="80" FontFamily="Consolas" Foreground="{StaticResource Green}" />
+                            <DataGridTextColumn Header="MESSAGE" Binding="{Binding Message}" Width="*" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+
+            <!-- Tab 8: Settings & Diagnostics -->
+            <TabItem>
+                <TabItem.Header>
+                    <TextBlock Text="⚙️ Settings &amp; Self-Test"
+                               ToolTip="Configure sampling intervals, leak radar thresholds, Windows startup, Win32 self-test diagnostics, and diagnostic zip export." />
+                </TabItem.Header>
+                <Grid Margin="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="430" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <TextBlock Text="ENGINE &amp; RADAR CONFIGURATION" FontFamily="Bahnschrift" FontSize="12" FontWeight="Bold" Foreground="{StaticResource Cyan}" Margin="0,0,0,8" />
+
+                            <CheckBox x:Name="SetStartWithWindowsCheck" Content="Start SpectraCommitManager with Windows (HKCU Run)" Margin="0,4" />
+                            <CheckBox x:Name="SetMinToTrayCheck" Content="Minimize to System Tray on close / Minimize button" Margin="0,4" />
+
+                            <Grid Margin="0,10,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="220" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="30" />
+                                    <RowDefinition Height="30" />
+                                    <RowDefinition Height="30" />
+                                    <RowDefinition Height="30" />
+                                    <RowDefinition Height="30" />
+                                </Grid.RowDefinitions>
+
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="Sampling Interval (sec):" VerticalAlignment="Center" Foreground="{StaticResource Muted}" />
+                                <TextBox x:Name="SetSampleSecBox" Grid.Row="0" Grid.Column="1" FontFamily="Consolas" Margin="0,2" />
+
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="Leak Min Session Delta (MB):" VerticalAlignment="Center" Foreground="{StaticResource Muted}" />
+                                <TextBox x:Name="SetLeakDeltaBox" Grid.Row="1" Grid.Column="1" FontFamily="Consolas" Margin="0,2" />
+
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="Leak Min Rate (MB / hr):" VerticalAlignment="Center" Foreground="{StaticResource Muted}" />
+                                <TextBox x:Name="SetLeakRateBox" Grid.Row="2" Grid.Column="1" FontFamily="Consolas" Margin="0,2" />
+
+                                <TextBlock Grid.Row="3" Grid.Column="0" Text="Max Idle CPU % Threshold:" VerticalAlignment="Center" Foreground="{StaticResource Muted}" />
+                                <TextBox x:Name="SetMaxCpuBox" Grid.Row="3" Grid.Column="1" FontFamily="Consolas" Margin="0,2" />
+
+                                <TextBlock Grid.Row="4" Grid.Column="0" Text="Zero-Page Scan Cap (MB):" VerticalAlignment="Center" Foreground="{StaticResource Muted}" />
+                                <TextBox x:Name="SetZeroCapBox" Grid.Row="4" Grid.Column="1" FontFamily="Consolas" Margin="0,2" />
+                            </Grid>
+
+                            <Button Content="💾 Save Settings" Margin="0,14,0,6" Padding="12,6" FontWeight="Bold" Foreground="{StaticResource Cyan}" Click="OnSaveSettingsClick" />
+                            <TextBlock x:Name="StoragePathText" FontFamily="Consolas" FontSize="10.5" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,8,0,0" />
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <DockPanel Grid.Column="2">
+                        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">
+                            <Button Content="🩺 Run Built-In Self-Test (8 Checks)" Margin="0,0,8,0" Foreground="{StaticResource Green}" FontWeight="Bold" Click="OnRunSelfTestClick" />
+                            <Button Content="📦 Export Complete Diagnostics Bundle (.zip)" Foreground="{StaticResource Amber}" FontWeight="SemiBold" Click="OnExportBundleClick" />
+                        </StackPanel>
+                        <TextBox x:Name="DiagnosticsOutputBox" IsReadOnly="True" FontFamily="Consolas" FontSize="11.5" Foreground="{StaticResource Green}"
+                                 Background="#090D16" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" TextWrapping="NoWrap"
+                                 Text="Click 'Run Built-In Self-Test' or 'Export Diagnostics Bundle' to verify live Win32 VirtualQueryEx, Toolhelp32, Core Audio, and Handle counts." />
+                    </DockPanel>
+                </Grid>
+            </TabItem>
+        </TabControl>
+
+        <!-- Row 3: Status Footer -->
+        <Border Grid.Row="3" Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="3" Padding="8,4" Margin="0,8,0,0">
+            <TextBlock x:Name="StatusFooterText" Text="Ready. Default policy is Propose-and-Notify with Dry-Run Mode ON." FontFamily="Consolas" FontSize="11" Foreground="{StaticResource Cyan}" />
+        </Border>
+    </Grid>
+</Window>

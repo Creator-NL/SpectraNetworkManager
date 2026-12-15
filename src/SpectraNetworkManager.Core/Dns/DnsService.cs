@@ -60,6 +60,9 @@ public sealed class DnsService : IDisposable
     public int BlockedDomainCount => _filter.BlockedDomainCount;
     public int TvMobileBlockedDomainCount => _tvMobileFilter.BlockedDomainCount;
 
+    /// <summary>Optional hook invoked on DNS queries for live Threat Hunting (e.g. DGA entropy detection/blocking).</summary>
+    public Func<string, IPAddress, bool, FilterDecision?>? DomainThreatHook { get; set; }
+
     public bool IsBlockingPaused => _blockingPausedUntil > DateTimeOffset.UtcNow;
     public DateTimeOffset? BlockingPausedUntil => IsBlockingPaused ? _blockingPausedUntil : null;
     public TimeSpan? BlockingPauseRemaining => IsBlockingPaused ? _blockingPausedUntil - DateTimeOffset.UtcNow : null;
@@ -136,7 +139,8 @@ public sealed class DnsService : IDisposable
             Activity,
             () => IsBlockingPaused,
             historyDb: _historyDb,
-            lanFilter: () => _tvMobileFilter);
+            lanFilter: () => _tvMobileFilter,
+            domainThreatHook: (domain, clientIp, isExplicitAllow) => DomainThreatHook?.Invoke(domain, clientIp, isExplicitAllow));
 
         server.Queried += e => Queried?.Invoke(e);
         server.Start();

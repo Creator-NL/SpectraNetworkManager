@@ -3,7 +3,7 @@
 ; Biohazard Corp / Creator-NL
 
 #define MyAppName "SpectraNetworkManager"
-#define MyAppVersion "2.0.0"
+#define MyAppVersion "2.6.0"
 #define MyAppPublisher "Biohazard Corp / Creator-NL"
 #define MyAppURL "https://github.com/Creator-NL/SpectraNetworkManager"
 #define MyAppExeName "SpectraNetworkManager.exe"
@@ -42,6 +42,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "runonstartup"; Description: "Start SpectraNetworkManager GUI automatically when you sign in to Windows"; GroupDescription: "Startup Options:"; Flags: unchecked
+Name: "cleaninstall"; Description: "Clean install — reset previous rules, settings, learned Sentinel baselines, and history (downloaded GGUF AI models are kept)"; GroupDescription: "Clean Install Options:"; Flags: unchecked
 
 [Files]
 ; GUI Application published binaries
@@ -49,9 +50,19 @@ Source: "..\publish\app\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdir
 ; Background Engine Service binaries
 Source: "..\publish\engine\*"; DestDir: "{app}\engine"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[Dirs]
+; Ensure shared ProgramData folders allow standard desktop users to write SQLite WAL/SHM and configs
+Name: "{commonappdata}\SpectraNetworkManager"; Permissions: users-modify
+Name: "{commonappdata}\SpectraNetworkManager\logs"; Permissions: users-modify
+Name: "{commonappdata}\SpectraNetworkManager\blocklists"; Permissions: users-modify
+
 [Icons]
 ; Standard application shortcut
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
+; SpectraCommitManager virtual memory & helper inspector shortcut (dedicated Shield + Memory Chip icon)
+Name: "{group}\SpectraCommitManager"; Filename: "{app}\SpectraCommitManager.App.exe"; IconFilename: "{app}\SpectraCommitManager.App.exe"
+; SpectraGravity AI Hub shortcut (dedicated AI Neural Core icon)
+Name: "{group}\SpectraGravity AI Hub"; Filename: "{app}\SpectraGravity.App.exe"; IconFilename: "{app}\SpectraGravity.App.exe"
 ; Safe Recovery Mode shortcut (disarms rules, restores DNS & firewall defaults)
 Name: "{group}\{#MyAppName} (Safe Recovery Mode)"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--safe"; IconFilename: "{app}\{#MyAppExeName}"
 ; Uninstaller shortcut
@@ -64,6 +75,8 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue; Tasks: runonstartup
 
 [Run]
+; 0. Repair any pre-existing Admin/SYSTEM-owned ACLs on ProgramData databases, WAL/SHM sidecars, and configs
+Filename: "icacls.exe"; Parameters: """{commonappdata}\SpectraNetworkManager"" /grant *S-1-5-32-545:(OI)(CI)M /T /C /Q"; StatusMsg: "Configuring shared application data permissions..."; Flags: runhidden
 ; 1. Register SpectraNetworkManager.Engine as a Windows Service
 Filename: "{app}\engine\{#MyEngineExeName}"; Parameters: "--install"; StatusMsg: "Registering SpectraNetworkManager Engine service..."; Flags: runhidden
 ; 2. Start the Engine service
@@ -154,8 +167,16 @@ begin
     True, False);
 
   UpgradePage.Add('⚡ Easy Upgrade (Recommended)' + #13#10 + '   Automatically upgrade using your existing folder and settings with one click.');
+  UpgradePage.Add('🧹 Clean Install (Fresh Start)' + #13#10 + '   Reset previous rules, settings, learned Sentinel baselines, and history (keeps downloaded GGUF AI models).');
   UpgradePage.Add('🛠️ Custom Install' + #13#10 + '   Customize installation directory, shortcuts, and review all setup steps.');
   UpgradePage.SelectedValueIndex := 0;
+end;
+
+function IsCleanInstallSelected(): Boolean;
+begin
+  Result := WizardIsTaskSelected('cleaninstall') or (ExpandConstant('{param:CLEANINSTALL|0}') = '1');
+  if HasExistingInstall and (UpgradePage <> nil) and (UpgradePage.SelectedValueIndex = 1) then
+    Result := True;
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
@@ -168,8 +189,8 @@ begin
   end
   else
   begin
-    // If existing install detected and user chose Easy Upgrade, skip directory and tasks pages
-    if (UpgradePage <> nil) and (UpgradePage.SelectedValueIndex = 0) then
+    // If existing install detected and user chose Easy Upgrade (0) or Clean Install (1), skip directory and tasks pages
+    if (UpgradePage <> nil) and ((UpgradePage.SelectedValueIndex = 0) or (UpgradePage.SelectedValueIndex = 1)) then
     begin
       if (PageID = wpSelectDir) or (PageID = wpSelectTasks) then
         Result := True;
@@ -182,24 +203,22 @@ begin
   Result := True;
   if (UpgradePage <> nil) and (CurPageID = UpgradePage.ID) then
   begin
-    if (UpgradePage.SelectedValueIndex = 0) and (PrevInstallDir <> '') then
+    if ((UpgradePage.SelectedValueIndex = 0) or (UpgradePage.SelectedValueIndex = 1)) and (PrevInstallDir <> '') then
     begin
       WizardForm.DirEdit.Text := PrevInstallDir;
     end;
-  end;
-end;
 
-procedure CurStepChanged(CurStep: TSetupStep);
-var
-  ResultCode: Integer;
-begin
-  if CurStep = ssInstall then
-  begin
-    // Safely stop background engine and GUI if running to avoid locked file errors
-    Exec('net.exe', 'stop SpectraNetworkManager.Engine', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    Exec('taskkill.exe', '/F /IM SpectraNetworkManager.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    Exec('taskkill.exe', '/F /IM SpectraNetworkManager.Engine.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    Exec('taskkill.exe', '/F /IM SpectraNetworkManager.BrowserHost.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    if UpgradePage.SelectedValueIndex = 1 then
+    begin
+      if MsgBox(
+        'Clean Install will reset all previous SpectraNetworkManager settings, firewall/QoS rules, learned Sentinel baselines, and traffic history so you start 100% fresh.' + #13#10#13#10 +
+        '(Your downloaded GGUF AI models in SpectraGravity are preserved.)' + #13#10#13#10 +
+        'Are you sure you want to proceed with a Clean Install?',
+        mbConfirmation, MB_YESNO) <> IDYES then
+      begin
+        Result := False;
+      end;
+    end;
   end;
 end;
 
@@ -234,13 +253,74 @@ begin
   CleanIfeoRoot(HKLM, 'SOFTWARE\WOW6432Node\Microsoft\Windows NT\CurrentVersion\Image File Execution Options');
 end;
 
+procedure PerformCleanInstallReset();
+var
+  ExistingExe: String;
+  CommonDataDir: String;
+  UserDataDir: String;
+  ResultCode: Integer;
+begin
+  ExistingExe := ExpandConstant('{app}\{#MyAppExeName}');
+  if (not FileExists(ExistingExe)) and (PrevInstallDir <> '') then
+    ExistingExe := PrevInstallDir + '\{#MyAppExeName}';
+
+  // Revert Strict Mode, Windows Firewall rules, and system DNS settings before wiping state files
+  if FileExists(ExistingExe) then
+    Exec(ExistingExe, '--safe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+
+  CleanAllIfeoQuarantineLockouts();
+
+  // Remove any Spectra QoS upload rate policies
+  Exec('powershell.exe',
+    '-NoProfile -NonInteractive -Command "try { Get-NetQosPolicy -PolicyStore ActiveStore | Where-Object { $_.Name -like ''Spectra_QoS_*'' } | Remove-NetQosPolicy -Confirm:$false -ErrorAction SilentlyContinue } catch { }"',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+
+  CommonDataDir := ExpandConstant('{commonappdata}\SpectraNetworkManager');
+  if DirExists(CommonDataDir) then
+    DelTree(CommonDataDir, True, True, True);
+
+  UserDataDir := ExpandConstant('{localappdata}\SpectraNetworkManager');
+  if DirExists(UserDataDir) then
+    DelTree(UserDataDir, True, True, True);
+
+  ForceDirectories(CommonDataDir);
+  ForceDirectories(CommonDataDir + '\logs');
+  ForceDirectories(CommonDataDir + '\blocklists');
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
+begin
+  if CurStep = ssInstall then
+  begin
+    // Safely stop background engine and GUI if running to avoid locked file errors
+    Exec('net.exe', 'stop SpectraNetworkManager.Engine', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec('taskkill.exe', '/F /IM SpectraNetworkManager.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec('taskkill.exe', '/F /IM SpectraNetworkManager.Engine.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec('taskkill.exe', '/F /IM SpectraNetworkManager.BrowserHost.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec('taskkill.exe', '/F /IM SpectraCommitManager.App.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec('taskkill.exe', '/F /IM SpectraCommitManager.Probe.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec('taskkill.exe', '/F /IM SpectraGravity.App.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec('taskkill.exe', '/F /IM llama-server.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+
+    if IsCleanInstallSelected() then
+      PerformCleanInstallReset();
+  end;
+end;
+
 // After file removal, prompt user whether to clean up data in ProgramData
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   ProgramDataDir: String;
+  ResultCode: Integer;
 begin
   if CurUninstallStep = usUninstall then
   begin
+    Exec('taskkill.exe', '/F /IM SpectraCommitManager.App.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec('taskkill.exe', '/F /IM SpectraCommitManager.Probe.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec('taskkill.exe', '/F /IM SpectraGravity.App.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec('taskkill.exe', '/F /IM llama-server.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     CleanAllIfeoQuarantineLockouts();
   end;
 

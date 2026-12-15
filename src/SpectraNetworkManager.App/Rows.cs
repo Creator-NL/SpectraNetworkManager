@@ -639,14 +639,29 @@ public sealed class BrowserGuardRuleRow : INotifyPropertyChanged
 
     public string Id => Rule.Id;
     public string Title => Rule.Title;
-    public string Pattern => Rule.Pattern;
+    public string Pattern => !string.IsNullOrWhiteSpace(Rule.Pattern) ? Rule.Pattern : (!string.IsNullOrWhiteSpace(Rule.CssSelector) ? $"CSS: {Rule.CssSelector}" : "(no pattern)");
     public string Description => Rule.Description;
-    public string ResourceType => Rule.ResourceType;
+    public string ResourceType => !string.IsNullOrWhiteSpace(Rule.CssSelector) && string.IsNullOrWhiteSpace(Rule.Pattern) ? $"cosmetic ({(string.IsNullOrWhiteSpace(Rule.Domain) ? "*" : Rule.Domain)})" : Rule.ResourceType;
     public string ActionDisplay => Rule.Action == SpectraNetworkManager.Core.BrowserGuard.GuardAction.Block ? "🚫 BLOCK" : "🛡️ ALLOW";
     public string ActionText => Rule.Action == SpectraNetworkManager.Core.BrowserGuard.GuardAction.Block ? "BLOCK" : "ALLOW";
-    public string RuleTypeText => Rule.IsBuiltIn ? "BUILT-IN RULE" : "CUSTOM RULE";
-    public string DnrFilter => SpectraNetworkManager.Core.BrowserGuard.BrowserGuardManager.ToDnrUrlFilter(Rule.Pattern);
+    public string RuleTypeText => Rule.Source == "AI" ? "🤖 AI-GENERATED" : (Rule.IsBuiltIn ? "BUILT-IN RULE" : "CUSTOM RULE");
+    public string DnrFilter => string.IsNullOrWhiteSpace(Rule.Pattern) ? "(Cosmetic DOM CSS Only)" : SpectraNetworkManager.Core.BrowserGuard.BrowserGuardManager.ToDnrUrlFilter(Rule.Pattern);
+    public string CssSelector => Rule.CssSelector;
+    public string Domain => Rule.Domain;
+    public bool RestoreBodyScroll => Rule.RestoreBodyScroll;
+    public string Source => Rule.Source;
     public bool IsBuiltIn => Rule.IsBuiltIn;
+
+    public DateTime? AddedLocal =>
+        SpectraNetworkManager.Core.BrowserGuard.BrowserGuardManager.TryParseRuleCreatedAt(Rule, out var dt)
+            ? dt
+            : null;
+
+    public long AddedSortKey => AddedLocal?.Ticks ?? (Rule.IsBuiltIn ? 0L : 1L);
+
+    public string DateAddedDisplay => AddedLocal is { } dt
+        ? dt.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture)
+        : (Rule.IsBuiltIn ? "Built-in" : "—");
 
     public bool IsEnabled
     {

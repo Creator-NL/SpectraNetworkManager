@@ -104,4 +104,151 @@ public sealed class ProcessAndIpIntelligenceTests
         // Tampered -> TamperedOrUntrusted
         Assert.Equal(IdentityVerificationLevel.TamperedOrUntrusted, ProcessInfo.ClassifyIdentity(userPath, tamperedSig));
     }
+
+    [Fact]
+    public async Task ReverseDnsCache_FaultedLookupAfterTimeout_DoesNotTriggerUnobservedTaskException()
+    {
+        const string faultSentinel = "simulated-rdns-timeout-fault-sentinel";
+        var unobservedHits = new List<Exception>();
+
+        void OnUnobserved(object? sender, UnobservedTaskExceptionEventArgs e)
+        {
+            if (e.Exception.Flatten().InnerExceptions.Any(ex => ex.Message.Contains(faultSentinel, StringComparison.Ordinal)))
+            {
+                lock (unobservedHits)
+                    unobservedHits.Add(e.Exception);
+                e.SetObserved();
+            }
+        }
+
+        TaskScheduler.UnobservedTaskException += OnUnobserved;
+        try
+        {
+            var resolvedTcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var lookupCompletedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            async Task RunFaultingScenarioAsync()
+            {
+                var cache = new ReverseDnsCache(
+                    lookup: async (ip, ct) =>
+                    {
+                        await Task.Delay(80);
+                        lookupCompletedTcs.TrySetResult();
+                        throw new InvalidOperationException(faultSentinel);
+                    },
+                    timeout: TimeSpan.FromMilliseconds(15));
+
+                cache.Resolved += (_, name) => resolvedTcs.TrySetResult(name);
+
+                Assert.Null(cache.Request(IPAddress.Parse("8.8.4.4")));
+                string? result = await resolvedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.Null(result);
+
+                await lookupCompletedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                await Task.Delay(40);
+            }
+
+            await RunFaultingScenarioAsync();
+
+            for (int i = 0; i < 3; i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+            }
+
+            lock (unobservedHits)
+                Assert.Empty(unobservedHits);
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= OnUnobserved;
+        }
+    }
+
+    [Fact]
+    public void IpWhoisLookupService_ParsesRdapJson_ExtractsOrgNetNameCidrAndRir()
+    {
+        const string sampleRdap = """
+        {
+          "handle": "NET-140-82-112-0-1",
+          "startAddress": "140.82.112.0",
+          "endAddress": "140.82.127.255",
+          "name": "GITHU",
+          "country": "US",
+          "port43": "whois.arin.net",
+          "cidr0_cidrs": [ { "v4prefix": "140.82.112.0", "length": 20 } ],
+          "remarks": [ { "description": [ "GitHub Edge Network" ] } ],
+          "entities": [
+            {
+              "roles": [ "registrant" ],
+              "vcardArray": [
+                "vcard",
+                [
+                  [ "version", {}, "text", "4.0" ],
+                  [ "fn", {}, "text", "GitHub, Inc." ]
+                ]
+              ]
+            }
+          ]
+        }
+        """;
+
+        var parsed = IpWhoisLookupService.ParseRdapJson("140.82.121.4", sampleRdap);
+        Assert.NotNull(parsed);
+        Assert.Equal("GitHub, Inc.", parsed!.Organization);
+        Assert.Equal("GITHU", parsed.NetworkName);
+        Assert.Equal("US", parsed.CountryCode);
+        Assert.Equal("140.82.112.0/20", parsed.CidrOrRange);
+        Assert.Equal("ARIN", parsed.Registry);
+        Assert.True(parsed.IsLiveRdap);
+
+        string summary = parsed.FormatCompactSummary();
+        Assert.Contains("GitHub, Inc.", summary);
+        Assert.Contains("140.82.112.0/20", summary);
+        Assert.Contains("ARIN", summary);
+    }
+
+    [Fact]
+    public async Task IpWhoisLookupService_LookupAsync_CachesLiveResultAndFallsBackOfflineOnError()
+    {
+        int calls = 0;
+        var svc = new IpWhoisLookupService(
+            rdapFetcher: (ip, _) =>
+            {
+                calls++;
+                if (ip.Equals(IPAddress.Parse("198.51.100.10")))
+                {
+                    return Task.FromResult<string?>("""
+                    {
+                      "name": "TEST-NET-2",
+                      "country": "NL",
+                      "port43": "whois.ripe.net",
+                      "cidr0_cidrs": [ { "v4prefix": "198.51.100.0", "length": 24 } ],
+                      "entities": [
+                        { "roles": [ "registrant" ], "vcardArray": [ "vcard", [ [ "org", {}, "text", "Example Hosting B.V." ] ] ] }
+                      ]
+                    }
+                    """);
+                }
+                throw new HttpRequestException("offline");
+            },
+            timeout: TimeSpan.FromSeconds(1));
+
+        var local = await svc.LookupAsync(IPAddress.Loopback);
+        Assert.True(local.IsPrivateOrLocal);
+        Assert.Equal(0, calls);
+
+        var live1 = await svc.LookupAsync(IPAddress.Parse("198.51.100.10"));
+        var live2 = await svc.LookupAsync(IPAddress.Parse("198.51.100.10"));
+        Assert.Equal("Example Hosting B.V.", live1.Organization);
+        Assert.Equal("RIPE", live1.Registry);
+        Assert.Equal(live1.Organization, live2.Organization);
+        Assert.Equal(1, calls);
+
+        var intel = new IpIntelligenceService();
+        var fallback = await svc.LookupAsync(IPAddress.Parse("1.1.1.1"), intel, "one.one.one.one");
+        Assert.False(fallback.IsPrivateOrLocal);
+        Assert.Contains("Cloudflare", fallback.Organization, StringComparison.OrdinalIgnoreCase);
+    }
 }

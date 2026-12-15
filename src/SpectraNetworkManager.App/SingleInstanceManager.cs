@@ -31,6 +31,11 @@ internal static class SingleInstanceManager
     public static event Action? BrowserGuardChanged;
 
     /// <summary>
+    /// Event fired when the Browser Guard Native Messaging Host completes an AI ad investigation.
+    /// </summary>
+    public static event Action? AiAdInvestigationReceived;
+
+    /// <summary>
     /// Initializes single-instance enforcement.
     /// Returns true if this process is the primary (first) instance;
     /// returns false if an instance is already running (and signals that instance to activate).
@@ -209,6 +214,17 @@ internal static class SingleInstanceManager
                     catch (Exception ex)
                     {
                         RotatingFileLogger.LogError("Error in single instance BrowserGuardChanged handler", ex);
+                    }
+                }
+                else if (string.Equals(command, "AI_AD_INVESTIGATION", StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        AiAdInvestigationReceived?.Invoke();
+                    }
+                    catch (Exception ex)
+                    {
+                        RotatingFileLogger.LogError("Error in single instance AiAdInvestigationReceived handler", ex);
                     }
                 }
             }

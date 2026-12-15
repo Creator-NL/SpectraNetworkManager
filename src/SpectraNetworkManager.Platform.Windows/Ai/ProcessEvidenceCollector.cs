@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.Versioning;
 using SpectraNetworkManager.Core;
 using SpectraNetworkManager.Core.Ai;
+using SpectraNetworkManager.Core.Hunting;
 
 namespace SpectraNetworkManager.Platform.Windows.Ai;
 
@@ -14,24 +15,68 @@ public static class ProcessEvidenceCollector
         ExecutableHashCache hashCache,
         IReadOnlyList<StartupEntry>? startupEntries = null,
         IReadOnlyList<DiscoveredPort>? localSockets = null,
-        IReadOnlyList<ConnectionHistoryRecord>? recentConnections = null)
+        IReadOnlyList<ConnectionHistoryRecord>? recentConnections = null,
+        string? fallbackProcessName = null,
+        string? fallbackExecutablePath = null,
+        string? fallbackParentName = null,
+        string? fallbackCommandLine = null)
     {
         var procInfo = resolver.Resolve(pid);
-        string? path = procInfo.Path;
-        string procName = !string.IsNullOrWhiteSpace(procInfo.Name) ? procInfo.Name : (path != null ? Path.GetFileName(path) : $"PID {pid}");
+
+        // Guard against PID reuse when inspecting a historical/exited process that also supplied a fallback name/path
+        bool hasLiveProcess = !BehaviorBaselineStore.IsSyntheticProcessName(procInfo.Name);
+        bool isPidReusedByDifferentProcess = false;
+        if (hasLiveProcess &&
+            !string.IsNullOrWhiteSpace(fallbackProcessName) &&
+            !BehaviorBaselineStore.IsSyntheticProcessName(fallbackProcessName))
+        {
+            string liveBase = BehaviorBaselineStore.NormalizeProcessBaseName(procInfo.Name);
+            string expectedBase = BehaviorBaselineStore.NormalizeProcessBaseName(fallbackProcessName);
+            if (!string.IsNullOrWhiteSpace(liveBase) &&
+                !string.IsNullOrWhiteSpace(expectedBase) &&
+                !string.Equals(liveBase, expectedBase, StringComparison.OrdinalIgnoreCase))
+            {
+                isPidReusedByDifferentProcess = true;
+            }
+        }
+
+        bool liveProcessMatchesExpected = hasLiveProcess && !isPidReusedByDifferentProcess;
+
+        string? path = liveProcessMatchesExpected && !string.IsNullOrWhiteSpace(procInfo.Path)
+            ? procInfo.Path
+            : (!string.IsNullOrWhiteSpace(fallbackExecutablePath) ? fallbackExecutablePath : null);
+
+        string procName = liveProcessMatchesExpected && !BehaviorBaselineStore.IsSyntheticProcessName(procInfo.Name)
+            ? procInfo.Name
+            : (path != null
+                ? Path.GetFileName(path)
+                : (!BehaviorBaselineStore.IsSyntheticProcessName(fallbackProcessName) ? fallbackProcessName! : $"PID {pid}"));
+
+        if (!string.IsNullOrWhiteSpace(path) && !procName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            procName = Path.GetFileName(path);
+        }
+
+        string? parentName = liveProcessMatchesExpected && !BehaviorBaselineStore.IsSyntheticProcessName(procInfo.ParentName)
+            ? procInfo.ParentName
+            : (!BehaviorBaselineStore.IsSyntheticProcessName(fallbackParentName) ? fallbackParentName : null);
+
+        string? commandLine = liveProcessMatchesExpected && !string.IsNullOrWhiteSpace(procInfo.CommandLine)
+            ? procInfo.CommandLine
+            : fallbackCommandLine;
 
         return BuildEvidence(
             pid,
             procName,
             path,
-            procInfo.StartTimeUtc,
-            procInfo.ParentPid,
-            procInfo.ParentName,
-            procInfo.CommandLine,
-            procInfo.ServiceNames,
+            liveProcessMatchesExpected ? procInfo.StartTimeUtc : null,
+            liveProcessMatchesExpected ? procInfo.ParentPid : null,
+            parentName,
+            commandLine,
+            liveProcessMatchesExpected ? procInfo.ServiceNames : null,
             hashCache,
             startupEntries,
-            localSockets,
+            !isPidReusedByDifferentProcess ? localSockets : null,
             recentConnections);
     }
 
@@ -139,14 +184,19 @@ public static class ProcessEvidenceCollector
             }
         }
 
-        // Match listening ports for this PID
+        bool hasExposedListener = false;
+        // Match listening ports for this PID (distinguishing loopback-only RPC/IPC sockets from LAN/0.0.0.0 listeners)
         if (pid > 0 && localSockets != null)
         {
             foreach (var sock in localSockets)
             {
-                if (sock.OwningPid == pid && !listeningPorts.Contains(sock.Port))
+                if (sock.OwningPid == pid)
                 {
-                    listeningPorts.Add(sock.Port);
+                    if (!listeningPorts.Contains(sock.Port))
+                        listeningPorts.Add(sock.Port);
+
+                    if (sock.IsLocalExposed)
+                        hasExposedListener = true;
                 }
             }
         }
@@ -189,7 +239,9 @@ public static class ProcessEvidenceCollector
             flags.Add("RunsAsService");
         if (startups.Count > 0)
             flags.Add("AutoStartPersistence");
-        if (listeningPorts.Count > 0 && !signature.IsValid)
+        // Only flag unsigned listeners when bound beyond loopback AND outside standard install directories
+        // (avoids constant false alerts for IDE language servers, local AI bridges, and dev tools).
+        if (hasExposedListener && !signature.IsValid && !GatekeeperSentinelEngine.IsStandardInstallDirectory(path))
             flags.Add("UnsignedNetworkListener");
 
         // Identity Verification Level determination

@@ -118,4 +118,33 @@ public class StoreTests : IDisposable
         Assert.Contains("bad.com", loaded.CustomBlock);
         Assert.Contains("good.com", loaded.CustomAllow);
     }
+
+    [Fact]
+    public void AppSettingsStore_TwoStepSentinelAndQuickStart_RoundTripsCleanly()
+    {
+        string file = Path.Combine(_testDir, "app-settings.json");
+        var store1 = new AppSettingsStore(file);
+        store1.Save(store1.Settings with
+        {
+            FirstRunCompleted = true,
+            QuickStartDontShowAgain = true,
+            TwoStepSentinelEnabled = true,
+            GatekeeperModel = "Llama-3.2-1B-Instruct-Q4_K_M.gguf",
+            OllamaModel = "Qwen2.5-14B-Instruct-Q6_K.gguf",
+            SpectraGravitySleepTimeoutMinutes = 1,
+            MinimalModeEnabled = true,
+            MinimalAllowOnlySmall1BModel = true
+        });
+
+        // Simulate app restart or User <-> Admin mode switch loading the same shared settings file
+        var store2 = new AppSettingsStore(file);
+        Assert.False(store2.WasUnreadable);
+        Assert.True(store2.Settings.FirstRunCompleted);
+        Assert.True(store2.Settings.QuickStartDontShowAgain);
+        Assert.True(store2.Settings.TwoStepSentinelEnabled);
+        Assert.Equal("Llama-3.2-1B-Instruct-Q4_K_M.gguf", store2.Settings.GatekeeperModel);
+        Assert.Equal("Qwen2.5-14B-Instruct-Q6_K.gguf", store2.Settings.OllamaModel);
+        Assert.Equal(1, store2.Settings.SpectraGravitySleepTimeoutMinutes);
+        Assert.Equal(MinimalAiModelPolicy.Small1BOnly, store2.Settings.GetEffectiveMinimalAiPolicy());
+    }
 }

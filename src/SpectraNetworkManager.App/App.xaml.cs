@@ -78,6 +78,12 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        if (ElevationHelper.IsAdministrator())
+        {
+            // Keep shared %ProgramData% ACLs writable by standard users across Admin <-> Standard launches.
+            WindowsStorageSecurityHelper.EnsureSharedDataPermissions();
+        }
+
         // 3. First-Run Wizard check
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
         var settingsStore = new AppSettingsStore();
@@ -159,7 +165,19 @@ public partial class App : System.Windows.Application
 
             EventManager.RegisterClassHandler(
                 typeof(UIElement),
+                UIElement.KeyDownEvent,
+                new System.Windows.Input.KeyEventHandler(OnPassThroughPushToTalkKey),
+                handledEventsToo: true);
+
+            EventManager.RegisterClassHandler(
+                typeof(UIElement),
                 UIElement.PreviewKeyUpEvent,
+                new System.Windows.Input.KeyEventHandler(OnPassThroughPushToTalkKey),
+                handledEventsToo: true);
+
+            EventManager.RegisterClassHandler(
+                typeof(UIElement),
+                UIElement.KeyUpEvent,
                 new System.Windows.Input.KeyEventHandler(OnPassThroughPushToTalkKey),
                 handledEventsToo: true);
         }

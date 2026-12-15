@@ -2,6 +2,7 @@
   <PropertyGroup>
     <!-- net8.0 builds in Visual Studio 2022. To move to .NET 10 later, change only this line. -->
     <TargetFramework>net8.0</TargetFramework>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -17,8 +18,14 @@
     <Company>Biohazard Corp</Company>
     <Product>SpectraNetworkManager</Product>
     <Authors>Biohazard Corp / Creator-NL</Authors>
-    <Version>2.0.0</Version>
-    <AssemblyVersion>2.0.0.0</AssemblyVersion>
-    <FileVersion>2.0.0.0</FileVersion>
+    <Version>2.6.0</Version>
+    <AssemblyVersion>2.6.0.0</AssemblyVersion>
+    <FileVersion>2.6.0.0</FileVersion>
   </PropertyGroup>
+  <!-- Keep shared serialization/metadata packages aligned across all EXEs co-located in publish/app -->
+  <ItemGroup>
+    <PackageReference Include="System.Text.Json" Version="9.0.8" />
+    <PackageReference Include="System.Collections.Immutable" Version="9.0.8" />
+    <PackageReference Include="System.Reflection.Metadata" Version="9.0.8" />
+  </ItemGroup>
 </Project>

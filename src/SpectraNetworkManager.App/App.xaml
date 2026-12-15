@@ -10,6 +10,7 @@
         <SolidColorBrush x:Key="Line" Color="#243055"/>
         <SolidColorBrush x:Key="Border" Color="#243055"/>
         <SolidColorBrush x:Key="Cyan" Color="#22E8FF"/>
+        <SolidColorBrush x:Key="Purple" Color="#B388FF"/>
         <SolidColorBrush x:Key="MenuBlue" Color="#0066CC"/>
         <SolidColorBrush x:Key="MenuCyan" Color="#0066CC"/>
         <SolidColorBrush x:Key="Magenta" Color="#FF2BD6"/>

@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SPECTRA — Neural Interface</title>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;600;700;900&family=Rajdhani:wght@300;400;600;700&family=Roboto+Mono:wght@300;400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./SpectraUI.css">
+</head>
+<body>
+
+<!-- ═══ BOOT OVERLAY ═══ -->
+<div id="bootOverlay">
+  <canvas id="bootCanvas"></canvas>
+  <div class="boot-sequence">
+    <div class="boot-logo" id="bootLogo">SPECTRA</div>
+    <div class="boot-line" style="animation-delay:0.4s">■ NEURAL INTERFACE v3.7.1 INITIALIZING...</div>
+    <div class="boot-line" style="animation-delay:0.8s">■ SPECTRA SUITE BRIDGE... <span class="ok">OK</span></div>
+    <div class="boot-line" style="animation-delay:1.2s">■ LLM CONTEXT ENGINE... <span class="ok">OK</span></div>
+    <div class="boot-line" style="animation-delay:1.6s">■ METAHUMAN VOICE DRIVER... <span class="ok">OK</span></div>
+    <div class="boot-line" style="animation-delay:2.0s">■ MCP TOOL REGISTRY... <span class="ok">LOADED</span></div>
+    <div class="boot-line" style="animation-delay:2.4s">■ SPECTRA ARCHITECT LINK... <span class="live">LIVE</span></div>
+    <div class="boot-bar-wrap" style="animation-delay:2.6s">
+      <div class="boot-bar-fill" id="bootBarFill"></div>
+    </div>
+    <div class="boot-status" id="bootStatus" style="animation-delay:2.8s">VERIFYING NEURAL ENCRYPTION</div>
+  </div>
+</div>
+
+<!-- ═══ MAIN UI ═══ -->
+<div id="mainUI" class="hidden">
+
+  <!-- ── Top bar ── -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="logo-cluster">
+        <span class="logo-text">SPECTRA</span>
+        <span class="logo-sub">NEURAL INTERFACE // ARCHITECT TERMINAL</span>
+      </div>
+      <div class="status-cluster">
+        <div class="status-pill active" id="statusPill">
+          <span class="status-dot"></span>
+          <span class="status-label" id="statusLabel">ARCHITECT LINK LIVE</span>
+        </div>
+        <div class="ue-badge">SPECTRA CORE</div>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <div class="sys-clock" id="sysClock">00:00:00</div>
+      <button class="icon-btn" onclick="resetToDefaults()" title="Reset to defaults">⟳</button>
+      <button class="icon-btn danger" onclick="disconnectUE()" title="Disconnect">⏻</button>
+    </div>
+  </header>
+
+  <!-- ── Main grid ── -->
+  <main class="main-grid">
+
+    <!-- ══ LEFT COLUMN ══ -->
+    <div class="col col-left">
+
+      <!-- System Prompt -->
+      <div class="panel" data-label="NEURAL CONTEXT">
+        <div class="panel-header">
+          <span class="panel-title">PROMPT SETTINGS</span>
+          <span class="panel-badge">ACTIVE</span>
+        </div>
+        <div class="panel-body">
+          <div class="field-label">IDENTITY TEMPLATE</div>
+          <textarea id="idTpl" class="neon-textarea" rows="5" spellcheck="false" placeholder="Define persona..."></textarea>
+          
+          <div class="field-label">PERSONALITY (SYSTEM PROMPT)</div>
+          <textarea id="sysPrompt" class="neon-textarea" rows="5" spellcheck="false" placeholder="You are a helpful assistant..."></textarea>
+          
+          <div class="field-label">TOOL PROTOCOL TEMPLATE</div>
+          <textarea id="toolTpl" class="neon-textarea" rows="5" spellcheck="false" placeholder="Tools definitions..."></textarea>
+          
+          <div class="field-label">ENVIRONMENT TEMPLATE</div>
+          <textarea id="envTpl" class="neon-textarea" rows="5" spellcheck="false" placeholder="Environment schema..."></textarea>
+
+          <div class="field-label">ENVIRONMENT CONTEXT</div>
+          <textarea id="envCtx" class="neon-textarea" rows="5" spellcheck="false" placeholder="Project or scene context..."></textarea>
+          
+          <div class="char-counter">
+            <span id="charCount">0</span> / <span>8192</span> TOKENS
+          </div>
+        </div>
+      </div>
+
+      <!-- Identity -->
+      <div class="panel" data-label="IDENTITY">
+        <div class="panel-header">
+          <span class="panel-title">NEURAL IDENTITY</span>
+        </div>
+        <div class="panel-body">
+          <div class="identity-grid">
+            <div class="identity-field">
+              <div class="field-label">AI DESIGNATION</div>
+              <input type="text" id="ai-name" class="neon-input full" value="Spectra">
+            </div>
+            <div class="identity-field">
+              <div class="field-label">USER ID</div>
+              <input type="text" id="user-name" class="neon-input full" value="Antoine">
+            </div>
+          </div>
+          <div class="field-label" style="margin-top:12px; margin-bottom:8px;">CHAT TEMPLATE</div>
+          <div class="btn-group" id="chatTemplateGroup" style="display:flex; gap:4px; flex-wrap:wrap;">
+            <button style="padding:4px 8px; background:rgba(0,243,255,0.1); border:1px solid var(--cyan); color:var(--cyan); cursor:pointer;" class="active" onclick="setChatTemplate(7, this)" data-val="7">Auto</button>
+            <button style="padding:4px 8px; background:transparent; border:1px solid rgba(255,255,255,0.2); color:#aaa; cursor:pointer;" onclick="setChatTemplate(0, this)" data-val="0">Llama3</button>
+            <button style="padding:4px 8px; background:transparent; border:1px solid rgba(255,255,255,0.2); color:#aaa; cursor:pointer;" onclick="setChatTemplate(3, this)" data-val="3">ChatML</button>
+            <button style="padding:4px 8px; background:transparent; border:1px solid rgba(255,255,255,0.2); color:#aaa; cursor:pointer;" onclick="setChatTemplate(1, this)" data-val="1">Mistral</button>
+            <button style="padding:4px 8px; background:transparent; border:1px solid rgba(255,255,255,0.2); color:#aaa; cursor:pointer;" onclick="setChatTemplate(4, this)" data-val="4">Gemma</button>
+            <button style="padding:4px 8px; background:transparent; border:1px solid rgba(255,255,255,0.2); color:#aaa; cursor:pointer;" onclick="setChatTemplate(2, this)" data-val="2">Phi3</button>
+          </div>
+        </div>
+      </div>
+
+
+    </div>
+
+    <!-- ══ CENTER COLUMN ══ -->
+    <div class="col col-center">
+
+      <!-- Temperature -->
+      <div class="panel" data-label="INFERENCE">
+        <div class="panel-header">
+          <span class="panel-title">TEMPERATURE</span>
+          <span class="temp-readout" id="tempReadout">0.72</span>
+        </div>
+        <div class="panel-body">
+          <div class="slider-track-wrap">
+            <input type="range" id="tempSlider" class="neon-slider" min="0" max="2" step="0.01" value="0.72"
+              oninput="onTempChange(this.value)">
+            <div class="slider-labels">
+              <span>PRECISE</span><span>BALANCED</span><span>CREATIVE</span>
+            </div>
+            <div class="temp-zone-bar">
+              <div class="zone green">0 – 0.6</div>
+              <div class="zone cyan">0.6 – 1.2</div>
+              <div class="zone pink">1.2 – 2.0</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Inference Parameters -->
+      <div class="panel" data-label="PARAMETERS">
+        <div class="panel-header">
+          <span class="panel-title">INFERENCE PARAMETERS</span>
+        </div>
+        <div class="panel-body param-grid">
+          <div class="param-row" data-tip="Advanced Parameter">
+            <div class="param-info"><span class="param-name">TOP-P</span><span class="param-val" id="topPVal">0.90</span></div>
+            <input type="range" class="neon-slider mini" id="topPSlider" min="0" max="1" step="0.01" value="0.90" oninput="onParamChange('topP', this.value, 'topPVal')">
+          </div>
+          <div class="param-row" data-tip="Advanced Parameter">
+            <div class="param-info"><span class="param-name">MIN-P</span><span class="param-val" id="minPVal">0.05</span></div>
+            <input type="range" class="neon-slider mini pink" id="minPSlider" min="0" max="1" step="0.01" value="0.05" oninput="onParamChange('minP', this.value, 'minPVal')">
+          </div>
+          <div class="param-row" data-tip="Advanced Parameter">
+            <div class="param-info"><span class="param-name">TOP-K</span><span class="param-val" id="topKVal">40</span></div>
+            <input type="range" class="neon-slider mini pink" id="topKSlider" min="1" max="200" step="1" value="40" oninput="onParamChange('topK', this.value, 'topKVal')">
+          </div>
+          <div class="param-row" data-tip="Advanced Parameter">
+            <div class="param-info"><span class="param-name">MAX TOKENS</span><span class="param-val" id="maxTokVal">512</span></div>
+            <input type="range" class="neon-slider mini" id="maxTokSlider" min="64" max="4096" step="64" value="512" oninput="onParamChange('maxTok', this.value, 'maxTokVal')">
+          </div>
+          <div class="param-row" data-tip="Advanced Parameter">
+            <div class="param-info"><span class="param-name">REP. PENALTY</span><span class="param-val" id="repPenVal">1.10</span></div>
+            <input type="range" class="neon-slider mini pink" id="repPenSlider" min="1" max="2" step="0.01" value="1.10" oninput="onParamChange('repPen', this.value, 'repPenVal')">
+          </div>
+          <div class="param-row" data-tip="Advanced Parameter">
+            <div class="param-info"><span class="param-name">FREQ PENALTY</span><span class="param-val" id="freqPenVal">0.00</span></div>
+            <input type="range" class="neon-slider mini" id="freqPenSlider" min="0" max="2" step="0.1" value="0.00" oninput="onParamChange('freqPen', this.value, 'freqPenVal')">
+          </div>
+          <div class="param-row" data-tip="Advanced Parameter">
+            <div class="param-info"><span class="param-name">PRES PENALTY</span><span class="param-val" id="presPenVal">0.00</span></div>
+            <input type="range" class="neon-slider mini pink" id="presPenSlider" min="0" max="2" step="0.1" value="0.00" oninput="onParamChange('presPen', this.value, 'presPenVal')">
+          </div>
+          <div class="param-row" data-tip="Advanced Parameter">
+            <div class="param-info"><span class="param-name">CTX LENGTH</span><span class="param-val" id="ctxVal">4096</span></div>
+            <input type="range" class="neon-slider mini" id="ctxSlider" min="512" max="32768" step="512" value="4096" oninput="onParamChange('ctx', this.value, 'ctxVal')">
+          </div>
+          <div class="param-row" data-tip="Advanced Parameter">
+            <div class="param-info"><span class="param-name">HISTORY SLOTS</span><span class="param-val" id="maxHistVal">10</span></div>
+            <input type="range" class="neon-slider mini" id="maxHistSlider" min="0" max="100" step="1" value="10" oninput="onParamChange('maxHist', this.value, 'maxHistVal')">
+          </div>
+          <div class="param-row" data-tip="Number of model layers offloaded to GPU VRAM (99 = All Layers)">
+            <div class="param-info"><span class="param-name">GPU LAYERS (-NGL)</span><span class="param-val" id="gpuLayersVal">99 (ALL)</span></div>
+            <input type="range" class="neon-slider mini" id="gpuLayersSlider" min="0" max="99" step="1" value="99" oninput="onGpuLayersChange(this.value)">
+          </div>
+          <div class="param-row" data-tip="Inactivity minutes before automatically unloading model from GPU VRAM">
+            <div class="param-info"><span class="param-name">IDLE UNLOAD (MIN)</span><span class="param-val" id="idleTimeoutVal">5m</span></div>
+            <input type="range" class="neon-slider mini" id="idleTimeoutSlider" min="1" max="60" step="1" value="5" oninput="onIdleTimeoutChange(this.value)">
+          </div>
+        </div>
+      </div>
+
+      <!-- Behaviour Modules -->
+      <div class="panel" data-label="MODULES">
+        <div class="panel-header">
+          <span class="panel-title">BEHAVIOUR MODULES</span>
+        </div>
+        <div class="panel-body">
+          <label class="toggle-row">
+            <span class="toggle-label" style="color:var(--cyan); font-weight:600;">Dynamic VRAM Auto-Unload</span>
+            <div class="toggle-switch active" id="dynamicVramToggle" onclick="toggleDynamicVram(this)" data-tip="Automatically unloads the model from GPU VRAM after inactivity and reloads on demand.">
+              <div class="toggle-knob"></div>
+            </div>
+          </label>
+          <label class="toggle-row">
+            <span class="toggle-label">Stream Tokens</span>
+            <div class="toggle-switch active" id="streamToggle" onclick="toggleFeature('bStreamTokens', this)" data-tip="Enables real-time typing effect for AI responses.">
+              <div class="toggle-knob"></div>
+            </div>
+          </label>
+          <label class="toggle-row">
+            <span class="toggle-label">Neural Tools (MCP)</span>
+            <div class="toggle-switch active" id="toolsToggle" onclick="toggleFeature('bEnableTools', this)" data-tip="Allows the AI to execute C++ functions and interact with the world.">
+              <div class="toggle-knob"></div>
+            </div>
+          </label>
+          <label class="toggle-row">
+            <span class="toggle-label">Emotion Logic</span>
+            <div class="toggle-switch active" id="emotionToggle" onclick="toggleFeature('bRequestEmotionTags', this)" data-tip="Enables [EMOTION] tags for facial expressions and animations.">
+              <div class="toggle-knob"></div>
+            </div>
+          </label>
+          <label class="toggle-row">
+            <span class="toggle-label">Lore / Knowledge Loading</span>
+            <div class="toggle-switch active" id="knowledgeToggle" onclick="toggleFeature('bEnableKnowledge', this)" data-tip="Allows the AI to search project files for deep lore and context.">
+              <div class="toggle-knob"></div>
+            </div>
+          </label>
+          <label class="toggle-row">
+            <span class="toggle-label">Vision Projection (mmproj)</span>
+            <div class="toggle-switch" id="visionToggle" onclick="toggleFeature('vision', this)" data-tip="Enable multimodal vision projection.">
+              <div class="toggle-knob"></div>
+            </div>
+          </label>
+          <label class="toggle-row">
+            <span class="toggle-label">Speech-To-Text (STT)</span>
+            <div class="toggle-switch active" id="sttToggle" onclick="toggleFeature('stt', this)" data-tip="Enable Speech-To-Text input.">
+              <div class="toggle-knob"></div>
+            </div>
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══ RIGHT COLUMN ══ -->
+    <div class="col col-right">
+
+      <!-- Model Selection -->
+      <div class="panel" data-label="MODELS" style="z-index: 10;">
+        <div class="panel-header" style="display:flex; justify-content:space-between; align-items:center;">
+          <span class="panel-title">ACTIVE MODEL</span>
+          <span id="modelCoreBadge" style="font-size:10px; font-weight:bold; color:var(--pink); border:1px solid var(--pink); border-radius:3px; padding:2px 6px;">OFFLINE</span>
+        </div>
+        <div class="panel-body">
+          <div style="display:flex; gap:8px; align-items:center;">
+            <div class="custom-select" id="modelSelectWrapper" style="flex:1;">
+              <div class="select-selected" id="modelSelectBtn" onclick="toggleDropdown()">Loading models...</div>
+              <div class="select-items select-hide" id="modelOptions">
+              </div>
+            </div>
+            <button class="panel-btn" id="btnLoadModel" onclick="loadSelectedModel()" style="background:rgba(0, 229, 255, 0.15); border:1px solid var(--cyan); color:var(--cyan); font-weight:bold; padding:7px 14px; white-space:nowrap; cursor:pointer;" title="Load selected model into GPU VRAM">
+              ⚡ LOAD
+            </button>
+            <button class="panel-btn danger" id="btnUnloadModel" onclick="unloadActiveModel()" style="display:none; padding:7px 12px; white-space:nowrap; cursor:pointer;" title="Unload model from VRAM">
+              ✕
+            </button>
+          </div>
+          <div style="margin-top:6px; font-size:11px; color:var(--muted); display:flex; justify-content:space-between;" id="modelStatusLine">
+            <span id="activeModelDesc">No model active in VRAM</span>
+            <span id="activeGpuLayers" style="color:var(--cyan);">Compute • Auto Layers (99)</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Chat History -->
+      <div class="panel" data-label="CHAT HISTORY">
+        <div class="panel-header">
+          <span class="panel-title">EXPORTS</span>
+          <div style="display:flex; gap:5px;">
+            <button class="panel-btn" onclick="openExportsFolder()" style="border-color:var(--text-dim); color:var(--text-dim);">OPEN FOLDER</button>
+            <button class="panel-btn" onclick="exportHistory()">+ EXPORT</button>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div class="profile-list" id="historyExportList">
+            <!-- Populated via JS -->
+          </div>
+        </div>
+      </div>
+
+
+      <!-- Profiles -->
+      <div class="panel" data-label="PROFILES">
+        <div class="panel-header">
+          <span class="panel-title">PRESETS</span>
+          <button class="panel-btn" onclick="addCustomProfile()">+ SAVE</button>
+        </div>
+        <div class="panel-body">
+          <div class="profile-list" id="profileList">
+            <div class="profile-item" onclick="loadProfile(this, 'spectra')">
+              <div class="profile-dot"></div>
+              <div class="profile-info">
+                <span class="profile-name">Spectra System</span>
+                <span class="profile-meta">Balanced · Sentient</span>
+              </div>
+            </div>
+            <div class="profile-item" onclick="loadProfile(this, 'creative')">
+              <div class="profile-dot"></div>
+              <div class="profile-info">
+                <span class="profile-name">Creative Director</span>
+                <span class="profile-meta">T:0.95 · Gemma4</span>
+              </div>
+            </div>
+            <div class="profile-item" onclick="loadProfile(this, 'precise')">
+              <div class="profile-dot"></div>
+              <div class="profile-info">
+                <span class="profile-name">Precise Analyst</span>
+                <span class="profile-meta">T:0.20 · Qwen</span>
+              </div>
+            </div>
+            <div class="profile-item" onclick="loadProfile(this, 'metahuman')">
+              <div class="profile-dot"></div>
+              <div class="profile-info">
+                <span class="profile-name">MetaHuman Voice</span>
+                <span class="profile-meta">T:0.70 · Llama · TTS</span>
+              </div>
+            </div>
+            <div class="profile-item" onclick="loadProfile(this, 'coder')">
+              <div class="profile-dot"></div>
+              <div class="profile-info">
+                <span class="profile-name">Code Assistant</span>
+                <span class="profile-meta">T:0.10 · Phi-4</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- UE Telemetry -->
+      <div class="panel" data-label="UE BRIDGE">
+        <div class="panel-header">
+          <span class="panel-title">UE5 TELEMETRY</span>
+          <div class="live-dot"></div>
+        </div>
+        <div class="panel-body">
+          <div class="telemetry-grid">
+            <div class="tele-item"><span class="tele-label">FRAME</span><span class="tele-val" id="teleFPS">144</span></div>
+            
+            <div class="tele-item"><span class="tele-label">VRAM</span><span class="tele-val" id="teleVRAM">9.2G</span></div>
+            
+          </div>
+          <div class="log-stream" id="logStream">
+            <div class="log-line">[00:00:00] <span class="ok">BRIDGE</span> Spectra architect connected</div>
+            <div class="log-line">[00:00:01] <span class="ok">TTS</span> CoquiTTS XTTS-v2 ready</div>
+            <div class="log-line">[00:00:01] <span class="ok">LLM</span> Gemma4 context loaded</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- ── Commit bar ── -->
+  <footer class="commit-bar">
+    <div class="commit-left">
+      <div class="changes-indicator" id="changesIndicator">
+        <span class="changes-dot"></span>
+        <span id="changesText">NO PENDING CHANGES</span>
+      </div>
+    </div>
+    <div class="commit-right">
+      <button class="commit-btn secondary" onclick="testPing()">◈ TEST PING</button>
+      <button class="commit-btn primary" id="commitBtn" onclick="commitChanges()">
+        <span>⬆ SYNC NEURAL CORE</span>
+      </button>
+      <button class="commit-btn danger" onclick="closeWidget()">✕ CLOSE</button>
+    </div>
+  </footer>
+
+</div><!-- /mainUI -->
+
+<!-- Tooltip -->
+<div id="tooltip" class="tooltip"></div>
+
+<!-- Custom Modal System -->
+<div id="customModal" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,10,20,0.85); z-index:9999; backdrop-filter:blur(4px); align-items:center; justify-content:center;">
+  <div style="background:var(--bg-dark); border:1px solid var(--cyan); padding:20px; width:400px; max-width:90%; font-family:'Roboto Mono', monospace;">
+    <div id="customModalTitle" style="color:var(--cyan); font-size:14px; margin-bottom:15px; text-transform:uppercase; letter-spacing:1px;">PROMPT</div>
+    <div id="customModalText" style="color:var(--text-dim); font-size:12px; margin-bottom:15px; line-height:1.4;"></div>
+    <input type="text" id="customModalInput" class="sys-input" style="width:100%; box-sizing:border-box; margin-bottom:20px; display:none;" />
+    <div style="display:flex; justify-content:flex-end; gap:10px;">
+      <button class="panel-btn" style="border-color:var(--text-dim); color:var(--text-dim);" onclick="closeCustomModal(false)">CANCEL</button>
+      <button class="panel-btn" id="customModalConfirmBtn" onclick="closeCustomModal(true)">CONFIRM</button>
+    </div>
+  </div>
+</div>
+
+<script src="./SpectraUI.js?v=4"></script>
+</body>
+</html>

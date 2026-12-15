@@ -7,6 +7,9 @@ const api = typeof browser !== "undefined" ? browser : chrome;
 
 let nativePort = null;
 let syncedWithNativeHost = false;
+let lastAiInvestigateTabId = null;
+let nativeDisconnectStreak = 0;
+let nextNativeRetryAtMs = 0;
 
 const DEFAULT_STANDALONE_RULES = [
   {
@@ -127,16 +130,34 @@ function connectNativeHost() {
     nativePort = api.runtime.connectNative(HOST_NAME);
 
     nativePort.onMessage.addListener((msg) => {
+      nativeDisconnectStreak = 0;
+      nextNativeRetryAtMs = 0;
       if (msg && msg.type === "rules_update") {
         syncedWithNativeHost = true;
         applyDynamicRules(msg);
       } else if (msg && msg.type === "element_picked_ack" && msg.autoApproved) {
         nativePort.postMessage({ type: "get_rules" });
+      } else if (msg && msg.type === "ai_investigate_ad_result") {
+        syncedWithNativeHost = true;
+        if (msg.rulesUpdate) {
+          applyDynamicRules(msg.rulesUpdate);
+        }
+        api.storage.local.set({ lastAiInvestigation: msg }).catch(() => {});
+        if (lastAiInvestigateTabId !== null && api.tabs && api.tabs.sendMessage) {
+          api.tabs.sendMessage(lastAiInvestigateTabId, {
+            type: "ai_investigate_applied",
+            result: msg
+          }).catch(() => {});
+          lastAiInvestigateTabId = null;
+        }
       }
     });
 
     nativePort.onDisconnect.addListener(() => {
       nativePort = null;
+      nativeDisconnectStreak = Math.min(nativeDisconnectStreak + 1, 6);
+      const backoffMs = Math.min(60000, 2500 * Math.pow(2, nativeDisconnectStreak - 1));
+      nextNativeRetryAtMs = Date.now() + backoffMs;
     });
 
     nativePort.postMessage({ type: "get_rules" });
@@ -207,13 +228,39 @@ async function applyDynamicRules(payload) {
   }
 }
 
+function ensureContextMenus() {
+  try {
+    if (!api.contextMenus || !api.contextMenus.create) return;
+    api.contextMenus.removeAll(() => {
+      if (api.runtime && api.runtime.lastError) { /* ignore benign startup reset */ }
+      api.contextMenus.create({
+        id: "spectra-ai-investigate-element",
+        title: "🤖 Investigate Element with Spectra AI",
+        contexts: ["all"]
+      });
+    });
+  } catch (err) {
+    console.warn("[Spectra Browser Guard] Context menu registration note:", err);
+  }
+}
+
+if (api.contextMenus && api.contextMenus.onClicked) {
+  api.contextMenus.onClicked.addListener((info, tab) => {
+    if (info && info.menuItemId === "spectra-ai-investigate-element" && tab && tab.id) {
+      api.tabs.sendMessage(tab.id, { type: "start_ai_investigator_picker" }).catch(() => {});
+    }
+  });
+}
+
 api.runtime.onInstalled.addListener(() => {
   ensureDefaultSettingsAndRules();
+  ensureContextMenus();
   connectNativeHost();
 });
 
 api.runtime.onStartup.addListener(() => {
   ensureDefaultSettingsAndRules();
+  ensureContextMenus();
   connectNativeHost();
 });
 
@@ -246,6 +293,27 @@ if (api.runtime && api.runtime.onMessage) {
       return false;
     }
 
+    if (msg && msg.type === "ai_investigate_element") {
+      lastAiInvestigateTabId = sender && sender.tab && sender.tab.id ? sender.tab.id : null;
+      if (nativePort) {
+        try {
+          nativePort.postMessage({
+            type: "ai_investigate_ad",
+            bundle: msg.bundle || {}
+          });
+          sendResponse({ ok: true, pending: true });
+        } catch (e) {
+          sendResponse({ ok: false, error: String(e) });
+        }
+      } else {
+        sendResponse({
+          ok: false,
+          error: "Spectra Native Host not connected. Click 'Register Native Host for Browsers' inside SpectraNetworkManager."
+        });
+      }
+      return true;
+    }
+
     if (msg && msg.type === "element_picked") {
       if (nativePort) {
         try {
@@ -267,7 +335,9 @@ if (api.runtime && api.runtime.onMessage) {
           const rules = Array.isArray(res.customRules) ? res.customRules : [];
           rules.push({
             id: "picker-" + Date.now(),
+            url: msg.url,
             pattern: msg.url,
+            videoId: msg.videoId || null,
             title: msg.title || msg.url,
             action: "block",
             resourceType: "all",
@@ -332,6 +402,9 @@ if (api.runtime && api.runtime.onMessage) {
 
 function requestRulesSync() {
   if (!nativePort) {
+    if (Date.now() < nextNativeRetryAtMs) {
+      return;
+    }
     connectNativeHost();
   } else {
     try {
@@ -362,4 +435,5 @@ if (api.tabs && api.tabs.onActivated) {
 setInterval(requestRulesSync, 2500);
 
 ensureDefaultSettingsAndRules();
+ensureContextMenus();
 connectNativeHost();

@@ -42,7 +42,14 @@ public sealed class ReverseDnsCache
         try
         {
             using var cts = new CancellationTokenSource(_timeout);
-            name = await _lookup(ip, cts.Token).WaitAsync(_timeout).ConfigureAwait(false);
+            var lookupTask = _lookup(ip, cts.Token);
+            // Observe background lookup exceptions if WaitAsync times out first so the finalizer never logs UnobservedTaskException.
+            _ = lookupTask.ContinueWith(
+                static t => _ = t.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            name = await lookupTask.WaitAsync(_timeout).ConfigureAwait(false);
         }
         catch (Exception)
         {

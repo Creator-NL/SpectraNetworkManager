@@ -64,12 +64,9 @@ public sealed class PacketCaptureManager : IDisposable
     {
         if (_connectionMatcher == null) return;
 
-        Protocol? coreProto = packet.Protocol switch
-        {
-            PacketProtocol.Tcp or PacketProtocol.Tls or PacketProtocol.Http => Protocol.Tcp,
-            PacketProtocol.Udp or PacketProtocol.Dns => Protocol.Udp,
-            _ => null
-        };
+        Protocol? coreProto = packet.Protocol.IsTcpFamily()
+            ? Protocol.Tcp
+            : (packet.Protocol.IsUdpFamily() ? Protocol.Udp : null);
 
         if (!coreProto.HasValue) return;
 

@@ -1,10 +1,17 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using SpectraNetworkManager.Core.Ai;
 
 namespace SpectraNetworkManager.Core.BrowserGuard;
+
+public sealed record BrowserGuardDuplicateGroup(
+    BrowserGuardRule KeptRule,
+    IReadOnlyList<BrowserGuardRule> Duplicates);
 
 /// <summary>
 /// Manages browser URL, media, and video blocking policies, and synchronizes them with
@@ -44,6 +51,10 @@ public sealed class BrowserGuardManager
                         Config.BlockYouTubeShorts = Config.BlockYouTubeShorts && Config.CustomRules.Any(r => r.Id.Equals("yt-shorts", StringComparison.OrdinalIgnoreCase) && r.Enabled);
                         Config.BlockYouTubeVideoStreams = Config.BlockYouTubeVideoStreams && Config.CustomRules.Any(r => r.Id.Equals("yt-video-stream", StringComparison.OrdinalIgnoreCase) && r.Enabled);
                         Config.BlockSocialVideoFeeds = Config.BlockSocialVideoFeeds && Config.CustomRules.Any(r => r.Id.Equals("tiktok-feed", StringComparison.OrdinalIgnoreCase) && r.Enabled);
+                        if (HealPollutedDomainOnUrlRulesLocked())
+                        {
+                            WriteConfigLocked();
+                        }
                         return;
                     }
                 }
@@ -59,21 +70,44 @@ public sealed class BrowserGuardManager
         }
     }
 
+    private bool HealPollutedDomainOnUrlRulesLocked()
+    {
+        bool changed = false;
+        foreach (var rule in Config.CustomRules)
+        {
+            // URL-pattern rules (e.g. picked YouTube videos) must never store a broad Domain,
+            // because the browser extension treats rule.domain as a whole-site block.
+            if (!string.IsNullOrWhiteSpace(rule.Pattern)
+                && !string.IsNullOrWhiteSpace(rule.Domain)
+                && string.IsNullOrWhiteSpace(rule.CssSelector))
+            {
+                rule.Domain = "";
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    private void WriteConfigLocked()
+    {
+        try
+        {
+            string dir = Path.GetDirectoryName(_configFilePath)!;
+            if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+            string json = JsonSerializer.Serialize(Config, JsonOpts);
+            File.WriteAllText(_configFilePath, json);
+        }
+        catch
+        {
+            // Best effort
+        }
+    }
+
     public void Save()
     {
         lock (_lock)
         {
-            try
-            {
-                string dir = Path.GetDirectoryName(_configFilePath)!;
-                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-                string json = JsonSerializer.Serialize(Config, JsonOpts);
-                File.WriteAllText(_configFilePath, json);
-            }
-            catch
-            {
-                // Best effort
-            }
+            WriteConfigLocked();
         }
 
         RulesChanged?.Invoke();
@@ -309,17 +343,34 @@ public sealed class BrowserGuardManager
                 finalTitle = cleanPattern;
             }
 
-            var rule = new BrowserGuardRule
+            string nowIso = DateTime.UtcNow.ToString("O");
+            var candidate = new BrowserGuardRule
             {
                 Title = finalTitle,
                 Pattern = cleanPattern,
                 Description = string.IsNullOrWhiteSpace(description) ? $"Custom rule for {cleanPattern}" : description.Trim(),
                 Action = action,
-                ResourceType = resourceType,
+                ResourceType = string.IsNullOrWhiteSpace(resourceType) ? "all" : resourceType.Trim(),
+                Source = "User",
+                CreatedAtIso = nowIso,
                 Enabled = true,
                 IsBuiltIn = false
             };
-            Config.CustomRules.Add(rule);
+
+            string key = BuildDuplicateKey(candidate);
+            var existing = Config.CustomRules.FirstOrDefault(r => BuildDuplicateKey(r) == key);
+            if (existing != null)
+            {
+                existing.Enabled = true;
+                if (IsGenericRuleTitle(existing.Title) && !IsGenericRuleTitle(candidate.Title))
+                    existing.Title = candidate.Title;
+                if (string.IsNullOrWhiteSpace(existing.CreatedAtIso))
+                    existing.CreatedAtIso = nowIso;
+                Save();
+                return;
+            }
+
+            Config.CustomRules.Add(candidate);
             Save();
         }
     }
@@ -386,7 +437,7 @@ public sealed class BrowserGuardManager
             if (string.IsNullOrWhiteSpace(url)) return false;
 
             string pattern = NormalizePattern(url);
-            string finalTitle = title?.Trim() ?? "";
+            string finalTitle = SanitizePickerTitle(title);
             string desc;
 
             if (TryExtractYouTubeVideoId(url, out string videoId))
@@ -406,19 +457,39 @@ public sealed class BrowserGuardManager
 
             if (Config.AutoApproveElementPickerBlocks)
             {
-                var rule = new BrowserGuardRule
+                string nowIso = DateTime.UtcNow.ToString("O");
+                var candidate = new BrowserGuardRule
                 {
                     Id = "picker-" + Guid.NewGuid().ToString("N")[..8],
                     Title = finalTitle,
                     Pattern = pattern,
+                    // Never store Domain on a URL/video pattern rule: rule.domain means whole-site block in the extension.
+                    Domain = string.IsNullOrWhiteSpace(pattern) ? NormalizeDomain(domain) : "",
                     Description = desc,
+                    Source = "Picker",
+                    CreatedAtIso = nowIso,
                     Action = GuardAction.Block,
                     ResourceType = "all",
                     Enabled = true,
                     IsBuiltIn = false
                 };
-                Config.CustomRules.Add(rule);
-                ruleId = rule.Id;
+
+                string key = BuildDuplicateKey(candidate);
+                var existing = Config.CustomRules.FirstOrDefault(r => BuildDuplicateKey(r) == key);
+                if (existing != null)
+                {
+                    existing.Enabled = true;
+                    if (IsGenericRuleTitle(existing.Title) && !IsGenericRuleTitle(candidate.Title))
+                        existing.Title = candidate.Title;
+                    if (string.IsNullOrWhiteSpace(existing.CreatedAtIso))
+                        existing.CreatedAtIso = nowIso;
+                    ruleId = existing.Id;
+                    Save();
+                    return true;
+                }
+
+                Config.CustomRules.Add(candidate);
+                ruleId = candidate.Id;
                 Save();
                 return true;
             }
@@ -450,18 +521,7 @@ public sealed class BrowserGuardManager
             if (req == null) return;
             Config.PendingBlockRequests.Remove(req);
 
-            var rule = new BrowserGuardRule
-            {
-                Id = "picker-" + Guid.NewGuid().ToString("N")[..8],
-                Title = req.Title,
-                Pattern = req.Pattern,
-                Description = req.Description,
-                Action = GuardAction.Block,
-                ResourceType = "all",
-                Enabled = true,
-                IsBuiltIn = false
-            };
-            Config.CustomRules.Add(rule);
+            AddOrMergePickerRuleLocked(req);
             Save();
         }
     }
@@ -481,22 +541,177 @@ public sealed class BrowserGuardManager
         {
             foreach (var req in Config.PendingBlockRequests)
             {
-                var rule = new BrowserGuardRule
-                {
-                    Id = "picker-" + Guid.NewGuid().ToString("N")[..8],
-                    Title = req.Title,
-                    Pattern = req.Pattern,
-                    Description = req.Description,
-                    Action = GuardAction.Block,
-                    ResourceType = "all",
-                    Enabled = true,
-                    IsBuiltIn = false
-                };
-                Config.CustomRules.Add(rule);
+                AddOrMergePickerRuleLocked(req);
             }
             Config.PendingBlockRequests.Clear();
             Save();
         }
+    }
+
+    private void AddOrMergePickerRuleLocked(ElementPickerBlockRequest req)
+    {
+        string stampIso = (req.Timestamp == default ? DateTime.UtcNow : req.Timestamp.ToUniversalTime()).ToString("O");
+        string pattern = NormalizePattern(req.Pattern);
+        var candidate = new BrowserGuardRule
+        {
+            Id = "picker-" + Guid.NewGuid().ToString("N")[..8],
+            Title = SanitizePickerTitle(req.Title),
+            Pattern = pattern,
+            Domain = string.IsNullOrWhiteSpace(pattern) ? NormalizeDomain(req.Domain) : "",
+            Description = req.Description,
+            Source = "Picker",
+            CreatedAtIso = stampIso,
+            Action = GuardAction.Block,
+            ResourceType = "all",
+            Enabled = true,
+            IsBuiltIn = false
+        };
+
+        string key = BuildDuplicateKey(candidate);
+        var existing = Config.CustomRules.FirstOrDefault(r => BuildDuplicateKey(r) == key);
+        if (existing != null)
+        {
+            existing.Enabled = true;
+            if (IsGenericRuleTitle(existing.Title) && !IsGenericRuleTitle(candidate.Title))
+                existing.Title = candidate.Title;
+            if (string.IsNullOrWhiteSpace(existing.CreatedAtIso))
+                existing.CreatedAtIso = stampIso;
+            return;
+        }
+
+        Config.CustomRules.Add(candidate);
+    }
+
+    private static readonly Regex LegacyPickerDateRegex = new(
+        @"Element Picker on\s+(.+?)(?:\.\s+|$)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase,
+        TimeSpan.FromSeconds(1));
+
+    public static bool TryParseRuleCreatedAt(BrowserGuardRule? rule, out DateTime localTime)
+    {
+        localTime = default;
+        if (rule == null) return false;
+
+        if (!string.IsNullOrWhiteSpace(rule.CreatedAtIso) &&
+            DateTimeOffset.TryParse(rule.CreatedAtIso, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dto))
+        {
+            localTime = dto.LocalDateTime;
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(rule.Description))
+        {
+            var m = LegacyPickerDateRegex.Match(rule.Description);
+            if (m.Success)
+            {
+                string raw = m.Groups[1].Value.Trim().TrimEnd('.');
+                if (DateTime.TryParse(raw, CultureInfo.CurrentCulture, DateTimeStyles.AssumeLocal, out var parsed) ||
+                    DateTime.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out parsed))
+                {
+                    localTime = parsed;
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    public static string BuildDuplicateKey(BrowserGuardRule rule)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        string normPattern = string.IsNullOrWhiteSpace(rule.Pattern)
+            ? ""
+            : NormalizePattern(rule.Pattern).ToLowerInvariant();
+        string normCss = (rule.CssSelector ?? "").Trim();
+        string normDomain = string.IsNullOrWhiteSpace(rule.Pattern) ? NormalizeDomain(rule.Domain) : "";
+        string resType = string.IsNullOrWhiteSpace(rule.ResourceType) ? "all" : rule.ResourceType.Trim().ToLowerInvariant();
+        return $"{rule.Action}|{resType}|{normPattern}|{normDomain}|{normCss}";
+    }
+
+    private static bool IsGenericRuleTitle(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return true;
+        string t = title.Trim();
+        return t.Equals("video", StringComparison.OrdinalIgnoreCase) ||
+               t.Equals("element", StringComparison.OrdinalIgnoreCase) ||
+               t.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+               t.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+               t.StartsWith("*://", StringComparison.OrdinalIgnoreCase) ||
+               t.StartsWith("Block YouTube Video:", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public IReadOnlyList<BrowserGuardDuplicateGroup> FindDuplicateGroups()
+    {
+        lock (_lock)
+        {
+            return FindDuplicateGroupsLocked();
+        }
+    }
+
+    public int RemoveDuplicates()
+    {
+        lock (_lock)
+        {
+            var groups = FindDuplicateGroupsLocked();
+            if (groups.Count == 0) return 0;
+
+            int removed = 0;
+            foreach (var group in groups)
+            {
+                var keep = group.KeptRule;
+                foreach (var dup in group.Duplicates)
+                {
+                    if (dup.IsBuiltIn) continue;
+
+                    if (IsGenericRuleTitle(keep.Title) && !IsGenericRuleTitle(dup.Title))
+                        keep.Title = dup.Title;
+                    if (string.IsNullOrWhiteSpace(keep.CreatedAtIso) && !string.IsNullOrWhiteSpace(dup.CreatedAtIso))
+                        keep.CreatedAtIso = dup.CreatedAtIso;
+                    if (dup.Enabled && !keep.Enabled && !keep.IsBuiltIn)
+                        keep.Enabled = true;
+
+                    if (Config.CustomRules.Remove(dup))
+                        removed++;
+                }
+            }
+
+            if (removed > 0)
+            {
+                Save();
+            }
+            return removed;
+        }
+    }
+
+    private List<BrowserGuardDuplicateGroup> FindDuplicateGroupsLocked()
+    {
+        var result = new List<BrowserGuardDuplicateGroup>();
+        var grouped = Config.CustomRules
+            .Where(r => !string.IsNullOrWhiteSpace(r.Pattern) || !string.IsNullOrWhiteSpace(r.CssSelector))
+            .GroupBy(BuildDuplicateKey, StringComparer.Ordinal);
+
+        foreach (var g in grouped)
+        {
+            var list = g.ToList();
+            if (list.Count < 2) continue;
+
+            var ordered = list
+                .OrderByDescending(r => r.IsBuiltIn)
+                .ThenByDescending(r => r.Enabled)
+                .ThenByDescending(r => !IsGenericRuleTitle(r.Title))
+                .ThenByDescending(r => TryParseRuleCreatedAt(r, out var dt) ? dt.Ticks : 0L)
+                .ToList();
+
+            var keep = ordered[0];
+            var dups = ordered.Skip(1).Where(r => !r.IsBuiltIn).ToList();
+            if (dups.Count > 0)
+            {
+                result.Add(new BrowserGuardDuplicateGroup(keep, dups));
+            }
+        }
+
+        return result;
     }
 
     public void DismissAllPendingRequests()
@@ -506,6 +721,143 @@ public sealed class BrowserGuardManager
             Config.PendingBlockRequests.Clear();
             Save();
         }
+    }
+
+    public string AddAiCosmeticRule(
+        string domain,
+        string title,
+        string cssSelector,
+        bool restoreBodyScroll,
+        string reasoningSummary)
+    {
+        lock (_lock)
+        {
+            string cleanDomain = NormalizeDomain(domain);
+            string cleanSel = cssSelector?.Trim() ?? "";
+            string nowIso = DateTime.UtcNow.ToString("O");
+            string stamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+
+            var existing = Config.CustomRules.FirstOrDefault(r =>
+                string.Equals(r.Source, "AI", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(r.Domain, cleanDomain, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(r.CssSelector, cleanSel, StringComparison.Ordinal));
+
+            if (existing != null)
+            {
+                existing.Enabled = true;
+                existing.RestoreBodyScroll = existing.RestoreBodyScroll || restoreBodyScroll;
+                if (!string.IsNullOrWhiteSpace(title)) existing.Title = title.Trim();
+                existing.AiReasoningSummary = reasoningSummary;
+                existing.CreatedAtIso = nowIso;
+                existing.Description = $"AI-generated for {cleanDomain} on {stamp}: {reasoningSummary}";
+                Save();
+                return existing.Id;
+            }
+
+            var rule = new BrowserGuardRule
+            {
+                Id = "ai-css-" + Guid.NewGuid().ToString("N")[..8],
+                Title = string.IsNullOrWhiteSpace(title) ? $"AI Hide Ad on {cleanDomain}" : title.Trim(),
+                Pattern = "",
+                Domain = cleanDomain,
+                CssSelector = cleanSel,
+                RestoreBodyScroll = restoreBodyScroll,
+                Source = "AI",
+                AiReasoningSummary = reasoningSummary,
+                CreatedAtIso = nowIso,
+                Description = $"AI-generated for {cleanDomain} on {stamp}: {reasoningSummary}",
+                Action = GuardAction.Block,
+                ResourceType = "cosmetic",
+                Enabled = true,
+                IsBuiltIn = false
+            };
+            Config.CustomRules.Insert(0, rule);
+            Save();
+            return rule.Id;
+        }
+    }
+
+    public string AddAiNetworkRule(string domain, string targetNetworkDomain, string reasoningSummary)
+    {
+        lock (_lock)
+        {
+            string cleanTarget = NormalizeDomain(targetNetworkDomain);
+            string cleanSourceDomain = NormalizeDomain(domain);
+            if (string.IsNullOrWhiteSpace(cleanTarget)) return "";
+
+            string pattern = $"*://*.{cleanTarget}/*";
+            string nowIso = DateTime.UtcNow.ToString("O");
+            string stamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+
+            var existing = Config.CustomRules.FirstOrDefault(r =>
+                string.Equals(r.Pattern, pattern, StringComparison.OrdinalIgnoreCase));
+            if (existing != null)
+            {
+                existing.Enabled = true;
+                Save();
+                return existing.Id;
+            }
+
+            var rule = new BrowserGuardRule
+            {
+                Id = "ai-net-" + Guid.NewGuid().ToString("N")[..8],
+                Title = $"AI Block Ad/Tracker Network: {cleanTarget}",
+                Pattern = pattern,
+                Domain = cleanTarget,
+                Source = "AI",
+                AiReasoningSummary = reasoningSummary,
+                CreatedAtIso = nowIso,
+                Description = $"AI-generated for {cleanSourceDomain} on {stamp}: Blocks 3rd-party endpoint {cleanTarget}. {reasoningSummary}",
+                Action = GuardAction.Block,
+                ResourceType = "all",
+                Enabled = true,
+                IsBuiltIn = false
+            };
+            Config.CustomRules.Insert(0, rule);
+            Save();
+            return rule.Id;
+        }
+    }
+
+    public void RecordAiInvestigation(AdInvestigationRecord record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        lock (_lock)
+        {
+            Config.RecentAdInvestigations ??= new List<AdInvestigationRecord>();
+            Config.RecentAdInvestigations.Insert(0, record);
+            if (Config.RecentAdInvestigations.Count > 25)
+                Config.RecentAdInvestigations.RemoveRange(25, Config.RecentAdInvestigations.Count - 25);
+            Save();
+        }
+    }
+
+    private static string SanitizePickerTitle(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        string cleaned = raw.Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ').Trim();
+        int noiseIdx = cleaned.IndexOf("Tap to unmute", StringComparison.OrdinalIgnoreCase);
+        if (noiseIdx > 0)
+        {
+            cleaned = cleaned[..noiseIdx].Trim();
+        }
+        cleaned = Regex.Replace(cleaned, @"\s{2,}", " ");
+        if (cleaned.Length > 120)
+        {
+            cleaned = cleaned[..117].TrimEnd() + "...";
+        }
+        return cleaned;
+    }
+
+    private static string NormalizeDomain(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        string d = raw.Trim().ToLowerInvariant();
+        if (Uri.TryCreate(d.Contains("://", StringComparison.Ordinal) ? d : $"https://{d}", UriKind.Absolute, out var uri))
+        {
+            d = uri.Host;
+        }
+        return d.Trim().Trim('.');
     }
 
     /// <summary>
@@ -521,7 +873,7 @@ public sealed class BrowserGuardManager
 
             if (Config.ExtensionEnabled)
             {
-                foreach (var rule in Config.CustomRules.Where(r => r.Enabled))
+                foreach (var rule in Config.CustomRules.Where(r => r.Enabled && !string.IsNullOrWhiteSpace(r.Pattern)))
                 {
                     var resourceTypes = GetMv3ResourceTypes(rule.ResourceType);
                     var ruleObj = new Dictionary<string, object>

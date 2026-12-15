@@ -1,8 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
 using System.Text.Json;
+using System.Threading.Tasks;
+using SpectraNetworkManager.Core;
+using SpectraNetworkManager.Core.Ai;
 using SpectraNetworkManager.Core.BrowserGuard;
 using SpectraNetworkManager.Core.Devices;
 using SpectraNetworkManager.Sinkhole;
@@ -228,5 +232,362 @@ public class TvMobileAndBrowserGuardTests
 
         Assert.Equal(new[] { 400 }, add);
         Assert.Equal(new[] { 300 }, remove); // 100 is NOT removed because it is protected
+    }
+
+    [Fact]
+    public void DeviceCurfewRule_HandlesOvernightAndDaytimeWindowsAndEntertainmentDomains()
+    {
+        var overnight = new DeviceCurfewRule
+        {
+            DeviceIp = "192.168.178.40",
+            DeviceName = "Kids-Phone",
+            Enabled = true,
+            StartTime = "22:00",
+            EndTime = "07:00",
+            BlockAllTraffic = false
+        };
+
+        Assert.True(overnight.IsActiveAt(new DateTime(2026, 11, 10, 23, 30, 0)));
+        Assert.True(overnight.IsActiveAt(new DateTime(2026, 11, 11, 6, 45, 0)));
+        Assert.False(overnight.IsActiveAt(new DateTime(2026, 11, 11, 14, 0, 0)));
+
+        Assert.True(DeviceCurfewRule.IsEntertainmentDomain("www.tiktok.com"));
+        Assert.True(DeviceCurfewRule.IsEntertainmentDomain("m.youtube.com"));
+        Assert.False(DeviceCurfewRule.IsEntertainmentDomain("wikipedia.org"));
+
+        var disabled = new DeviceCurfewRule
+        {
+            DeviceIp = "192.168.178.40",
+            Enabled = false,
+            StartTime = "00:00",
+            EndTime = "23:59"
+        };
+        Assert.False(disabled.IsActiveAt(new DateTime(2026, 11, 10, 12, 0, 0)));
+    }
+
+    [Fact]
+    public async Task AiAdInvestigator_SynthesizesSafeCssNetworkRulesAndScrollRepair()
+    {
+        string tempConfig = Path.Combine(Path.GetTempPath(), $"ai-guard-{Guid.NewGuid():N}.json");
+        try
+        {
+            var mgr = new BrowserGuardManager(tempConfig);
+
+            // 1. Offline heuristic synthesis: sponsored card with obfuscated hash class + adservice 3rd-party URL
+            var adBundle = new AdDiagnosticBundle
+            {
+                PageUrl = "https://dailynews.example/article/42",
+                Domain = "dailynews.example",
+                PageTitle = "Daily News Article",
+                ElementTag = "div",
+                ElementClasses = new List<string> { "css-1x99a2", "sponsored-feed-card" },
+                ElementHtmlSnippet = "<div class=\"css-1x99a2 sponsored-feed-card\"><a href=\"https://adservice.example/click?id=9\">Promo</a></div>",
+                ScriptUrls = new List<string> { "https://adservice.example/native-ad.js", "https://dailynews.example/site.js" }
+            };
+
+            var res1 = await AdCountermeasureInvestigator.InvestigateAndApplyAsync(
+                adBundle,
+                mgr,
+                new AppSettings { AiProviderPreference = "Local", OllamaEndpoint = "http://127.0.0.1:59999" });
+
+            Assert.Equal(AdElementClassification.SponsoredFeed, res1.Classification);
+            Assert.Contains("sponsored", res1.CssSelector, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("css-1x99a2", res1.CssSelector, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal("adservice.example", res1.NetworkBlockDomain);
+            Assert.False(res1.RestoreBodyScroll);
+
+            // Verify persisted rules & MV3 DNR export safety (cosmetic rule must NEVER create a wildcard network block!)
+            var cosmeticRule = Assert.Single(mgr.Config.CustomRules, r => r.Id == res1.CosmeticRuleId);
+            Assert.Equal("AI", cosmeticRule.Source);
+            Assert.Equal(string.Empty, cosmeticRule.Pattern);
+            Assert.Equal("dailynews.example", cosmeticRule.Domain);
+            Assert.Contains("AI-generated for dailynews.example", cosmeticRule.Description, StringComparison.OrdinalIgnoreCase);
+
+            string mv3Json = mgr.ExportMv3DynamicRulesJson();
+            Assert.Contains("||adservice.example/*", mv3Json, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("dailynews.example", mv3Json, StringComparison.OrdinalIgnoreCase);
+
+            // 2. Dual-AI safety gate: rejects dangerous wildcard CSS ("body *") & 1st-party domain poisoning from malicious/hallucinated reply
+            var wallBundle = new AdDiagnosticBundle
+            {
+                PageUrl = "https://articles.example/story",
+                Domain = "articles.example",
+                ElementTag = "div",
+                ElementId = "adblock-wall-modal",
+                ElementClasses = new List<string> { "anti-adblock-overlay" },
+                BodyOverflow = "hidden",
+                ComputedPosition = "fixed",
+                ComputedZIndex = "2147483647",
+                FullscreenBackdropDetected = true,
+                ScriptUrls = new List<string> { "https://cdn.blockadblock.example/wall.js" }
+            };
+
+            var res2 = await AdCountermeasureInvestigator.InvestigateAndApplyAsync(
+                wallBundle,
+                mgr,
+                new AppSettings(),
+                customLlmDelegate: (_, _, _) => Task.FromResult<string?>("""
+                    ```json
+                    {
+                      "classification": "AntiAdblockOverlay",
+                      "ruleTitle": "Neutralize Wall",
+                      "cssSelector": "body *",
+                      "networkBlockDomain": "articles.example",
+                      "restoreBodyScroll": true,
+                      "explanation": "Detected anti-adblock modal locking viewport scroll."
+                    }
+                    ```
+                    """),
+                customEngineLabel: "Mock Cloud Gemini");
+
+            Assert.Equal(AdElementClassification.AntiAdblockOverlay, res2.Classification);
+            Assert.Equal("#adblock-wall-modal", res2.CssSelector); // unsafe "body *" rejected in favor of safe semantic ID!
+            Assert.Equal("cdn.blockadblock.example", res2.NetworkBlockDomain); // 1st-party "articles.example" rejected!
+            Assert.True(res2.RestoreBodyScroll);
+            Assert.Contains("Restored page scrolling", res2.LayoutRepairSummary, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal("Mock Cloud Gemini", res2.EngineUsed);
+
+            // 3. Valid complex :has() AI selector & third-party domain persistence check
+            var res3 = await AdCountermeasureInvestigator.InvestigateAndApplyAsync(
+                wallBundle,
+                mgr,
+                new AppSettings(),
+                customLlmDelegate: (_, _, _) => Task.FromResult<string?>("""
+                    {
+                      "classification": "AntiAdblockOverlay",
+                      "ruleTitle": "Block Wall + Tracker",
+                      "cssSelector": "div[class*='anti-adblock']:has(button)",
+                      "networkBlockDomain": "adtracker.example",
+                      "restoreBodyScroll": true,
+                      "explanation": "Anti-adblock modal triggered by adtracker.example."
+                    }
+                    """),
+                customEngineLabel: "Mock Local Ollama");
+
+            Assert.Equal("div[class*='anti-adblock']:has(button)", res3.CssSelector);
+            Assert.Equal("adtracker.example", res3.NetworkBlockDomain);
+            Assert.Equal(3, mgr.Config.RecentAdInvestigations.Count);
+        }
+        finally
+        {
+            if (File.Exists(tempConfig)) File.Delete(tempConfig);
+        }
+    }
+
+    [Fact]
+    public void BrowserGuardManager_StampsCreatedAtIsoAndParsesLegacyPickerDates()
+    {
+        string tempConfig = Path.Combine(Path.GetTempPath(), $"bg-dates-{Guid.NewGuid():N}.json");
+        try
+        {
+            var mgr = new BrowserGuardManager(tempConfig);
+
+            mgr.AddRule("Custom Tracker", "*://*.tracker.example/*", "Manual block", GuardAction.Block, "script");
+            var added = Assert.Single(mgr.Config.CustomRules, r => r.Pattern == "*://*.tracker.example/*");
+            Assert.False(string.IsNullOrWhiteSpace(added.CreatedAtIso));
+            Assert.True(BrowserGuardManager.TryParseRuleCreatedAt(added, out var parsedAdded));
+            Assert.True(parsedAdded.Year >= 2024);
+
+            // Auto-approve element picker stamps CreatedAtIso
+            mgr.Config.AutoApproveElementPickerBlocks = true;
+            bool autoApproved = mgr.HandleElementPickerRequest("https://www.youtube.com/watch?v=abc123XYZ99", "Picked Video", "youtube.com", out string pickedId);
+            Assert.True(autoApproved);
+            Assert.False(string.IsNullOrWhiteSpace(pickedId));
+            var picked = Assert.Single(mgr.Config.CustomRules, r => r.Pattern.Contains("abc123XYZ99"));
+            Assert.False(string.IsNullOrWhiteSpace(picked.CreatedAtIso));
+            Assert.True(BrowserGuardManager.TryParseRuleCreatedAt(picked, out _));
+
+            // Pending -> Approve stamps CreatedAtIso
+            mgr.Config.AutoApproveElementPickerBlocks = false;
+            bool pendingResult = mgr.HandleElementPickerRequest("https://www.youtube.com/watch?v=def456UVW88", "Pending Video", "youtube.com", out _);
+            Assert.False(pendingResult);
+            var pendingReq = Assert.Single(mgr.Config.PendingBlockRequests);
+            mgr.ApprovePendingRequest(pendingReq.Id);
+            var approved = Assert.Single(mgr.Config.CustomRules, r => r.Pattern.Contains("def456UVW88"));
+            Assert.False(string.IsNullOrWhiteSpace(approved.CreatedAtIso));
+            Assert.True(BrowserGuardManager.TryParseRuleCreatedAt(approved, out _));
+
+            // Legacy rule with blank CreatedAtIso but timestamp inside Description
+            var legacy = new BrowserGuardRule
+            {
+                Id = "legacy-1",
+                Title = "Legacy Picked Rule",
+                Pattern = "*://*.youtube.com/*legacy12345*",
+                Description = "Blocked via Browser Guard Element Picker on 2026-11-18 14:22. Original URL: https://www.youtube.com/watch?v=legacy12345",
+                CreatedAtIso = ""
+            };
+            Assert.True(BrowserGuardManager.TryParseRuleCreatedAt(legacy, out var legacyDate));
+            Assert.Equal(2026, legacyDate.Year);
+            Assert.Equal(11, legacyDate.Month);
+            Assert.Equal(18, legacyDate.Day);
+            Assert.Equal(14, legacyDate.Hour);
+            Assert.Equal(22, legacyDate.Minute);
+        }
+        finally
+        {
+            if (File.Exists(tempConfig)) File.Delete(tempConfig);
+        }
+    }
+
+    [Fact]
+    public void BrowserGuardManager_FindAndRemoveDuplicates_KeepsBestRuleAndPreservesBuiltIns()
+    {
+        string tempConfig = Path.Combine(Path.GetTempPath(), $"bg-dups-{Guid.NewGuid():N}.json");
+        try
+        {
+            var mgr = new BrowserGuardManager(tempConfig);
+
+            // Simulate legacy duplicate YouTube video rules (one generic title "video", two descriptive copies)
+            mgr.Config.CustomRules.Add(new BrowserGuardRule
+            {
+                Id = "dup-1",
+                Title = "video",
+                Pattern = "*://*.youtube.com/*dQw4w9WgXcQ*",
+                ResourceType = "all",
+                Action = GuardAction.Block,
+                Enabled = true,
+                CreatedAtIso = "2026-11-18T10:00:00.0000000Z"
+            });
+            mgr.Config.CustomRules.Add(new BrowserGuardRule
+            {
+                Id = "dup-2",
+                Title = "I Downloaded GTA 6! - YouTube",
+                Pattern = "*://*.youtube.com/*dQw4w9WgXcQ*",
+                ResourceType = "all",
+                Action = GuardAction.Block,
+                Enabled = true,
+                CreatedAtIso = "2026-11-19T12:00:00.0000000Z"
+            });
+            mgr.Config.CustomRules.Add(new BrowserGuardRule
+            {
+                Id = "dup-3",
+                Title = "I Downloaded GTA 6! - YouTube",
+                Pattern = "*://*.youtube.com/*dQw4w9WgXcQ*",
+                ResourceType = "all",
+                Action = GuardAction.Block,
+                Enabled = false,
+                CreatedAtIso = "2026-11-19T12:05:00.0000000Z"
+            });
+
+            // Simulate custom duplicate matching a built-in rule
+            var builtInShorts = Assert.Single(mgr.Config.CustomRules, r => r.Id == "yt-shorts");
+            mgr.Config.CustomRules.Add(new BrowserGuardRule
+            {
+                Id = "custom-shorts-dup",
+                Title = "Custom Shorts Copy",
+                Pattern = builtInShorts.Pattern,
+                ResourceType = builtInShorts.ResourceType,
+                Action = builtInShorts.Action,
+                Enabled = true,
+                IsBuiltIn = false
+            });
+
+            var groups = mgr.FindDuplicateGroups();
+            Assert.Equal(2, groups.Count);
+            Assert.Equal(3, groups.Sum(g => g.Duplicates.Count));
+
+            int removed = mgr.RemoveDuplicates();
+            Assert.Equal(3, removed);
+            Assert.Empty(mgr.FindDuplicateGroups());
+
+            // Descriptive title kept for the YouTube video group
+            var keptVideo = Assert.Single(mgr.Config.CustomRules, r => r.Pattern.Contains("dQw4w9WgXcQ"));
+            Assert.Equal("I Downloaded GTA 6! - YouTube", keptVideo.Title);
+            Assert.True(keptVideo.Enabled);
+
+            // Built-in yt-shorts rule preserved and custom copy removed
+            Assert.Contains(mgr.Config.CustomRules, r => r.Id == "yt-shorts" && r.IsBuiltIn);
+            Assert.DoesNotContain(mgr.Config.CustomRules, r => r.Id == "custom-shorts-dup");
+        }
+        finally
+        {
+            if (File.Exists(tempConfig)) File.Delete(tempConfig);
+        }
+    }
+
+    [Fact]
+    public void BrowserGuardManager_AddAndPicker_DeduplicatesExistingMatchingRule()
+    {
+        string tempConfig = Path.Combine(Path.GetTempPath(), $"bg-dedup-{Guid.NewGuid():N}.json");
+        try
+        {
+            var mgr = new BrowserGuardManager(tempConfig);
+            mgr.Config.AutoApproveElementPickerBlocks = true;
+
+            // First pick with generic title, then disable it, then pick again with descriptive title
+            mgr.HandleElementPickerRequest("https://www.youtube.com/watch?v=zXy987WvU65", "video", "youtube.com", out string firstId);
+            var first = Assert.Single(mgr.Config.CustomRules, r => r.Pattern.Contains("zXy987WvU65"));
+            first.Enabled = false;
+
+            mgr.HandleElementPickerRequest("https://www.youtube.com/watch?v=zXy987WvU65&t=42s", "Better Video Title", "youtube.com", out string mergedId);
+            var merged = Assert.Single(mgr.Config.CustomRules, r => r.Pattern.Contains("zXy987WvU65"));
+            Assert.Equal(firstId, mergedId);
+            Assert.Equal("Better Video Title", merged.Title);
+            Assert.True(merged.Enabled);
+
+            // Adding the same custom URL pattern twice should merge rather than duplicate
+            mgr.AddRule("Site A", "*://*.example-dup.com/*", "First", GuardAction.Block, "all");
+            mgr.AddRule("Site A Updated", "*://*.example-dup.com/*", "Second", GuardAction.Block, "all");
+            Assert.Single(mgr.Config.CustomRules, r => r.Pattern == "*://*.example-dup.com/*");
+        }
+        finally
+        {
+            if (File.Exists(tempConfig)) File.Delete(tempConfig);
+        }
+    }
+
+    [Fact]
+    public void BrowserGuardManager_PickerDoesNotPolluteDomainAndLoadHealsLegacyUrlRules()
+    {
+        string tempConfig = Path.Combine(Path.GetTempPath(), $"bg-yt-domain-{Guid.NewGuid():N}.json");
+        try
+        {
+            var mgr = new BrowserGuardManager(tempConfig);
+            mgr.Config.AutoApproveElementPickerBlocks = true;
+
+            // 1. Auto-approved YouTube picker rule must NOT populate Domain (which blocks whole youtube.com),
+            //    and must clean up YouTube hover-preview player noise ("Tap to unmute...")
+            mgr.HandleElementPickerRequest(
+                "https://www.youtube.com/watch?v=FqcEyssjtvI",
+                "\"PLEASE FORGIVE ME\" Video TitleTap to unmute2xInfoShoppingWatch laterShareCopy link",
+                "www.youtube.com",
+                out _);
+
+            var picked = Assert.Single(mgr.Config.CustomRules, r => r.Pattern.Contains("FqcEyssjtvI"));
+            Assert.Equal("*://*.youtube.com/watch*v=FqcEyssjtvI*", picked.Pattern);
+            Assert.Equal(string.Empty, picked.Domain);
+            Assert.Equal("\"PLEASE FORGIVE ME\" Video Title", picked.Title);
+
+            // 2. Pending -> Approve flow must also keep Domain empty on URL pattern rules
+            mgr.Config.AutoApproveElementPickerBlocks = false;
+            mgr.HandleElementPickerRequest(
+                "https://www.youtube.com/watch?v=4XArvcVDIOo",
+                "Another Video",
+                "www.youtube.com",
+                out _);
+            var pending = Assert.Single(mgr.Config.PendingBlockRequests);
+            mgr.ApprovePendingRequest(pending.Id);
+
+            var approved = Assert.Single(mgr.Config.CustomRules, r => r.Pattern.Contains("4XArvcVDIOo"));
+            Assert.Equal(string.Empty, approved.Domain);
+
+            // 3. Simulate a legacy saved config where a YouTube video rule had Domain = "www.youtube.com"
+            //    alongside an AI cosmetic rule that genuinely requires Domain = "example.com"
+            approved.Domain = "www.youtube.com";
+            mgr.AddAiCosmeticRule("example.com", "Hide Ad", ".sponsored-ad", restoreBodyScroll: false, reasoningSummary: "test");
+            mgr.Save();
+
+            // Reloading must auto-heal the polluted YouTube URL rule while preserving the AI cosmetic rule's Domain
+            var reloaded = new BrowserGuardManager(tempConfig);
+            var healedVideo = Assert.Single(reloaded.Config.CustomRules, r => r.Pattern.Contains("4XArvcVDIOo"));
+            Assert.Equal(string.Empty, healedVideo.Domain);
+
+            var cosmetic = Assert.Single(reloaded.Config.CustomRules, r => r.CssSelector == ".sponsored-ad");
+            Assert.Equal("example.com", cosmetic.Domain);
+        }
+        finally
+        {
+            if (File.Exists(tempConfig)) File.Delete(tempConfig);
+        }
     }
 }

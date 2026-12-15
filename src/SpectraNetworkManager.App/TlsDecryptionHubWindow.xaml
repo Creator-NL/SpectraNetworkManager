@@ -1,0 +1,155 @@
+<Window x:Class="SpectraNetworkManager.Ui.TlsDecryptionHubWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="SpectraNetworkManager — TLS / HTTPS Decryption Hub (SSLKEYLOGFILE &amp; HTTP/2)"
+        Width="1260" Height="800" MinWidth="960" MinHeight="600"
+        WindowStartupLocation="CenterOwner"
+        Icon="app.ico"
+        Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="Segoe UI">
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Row 0: Header -->
+        <DockPanel Grid.Row="0" Margin="0,0,0,8">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="3" Padding="8,3" Margin="0,0,6,0">
+                    <TextBlock x:Name="KeylogCountBadge" Text="Keylog Sessions: 0" FontSize="11" FontWeight="Bold" Foreground="{StaticResource Cyan}"/>
+                </Border>
+                <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="3" Padding="8,3" Margin="0,0,8,0">
+                    <TextBlock x:Name="EnvStatusBadge" Text="SSLKEYLOGFILE Env: CHECKING" FontSize="11" FontWeight="Bold" Foreground="{StaticResource Amber}"/>
+                </Border>
+                <Button Content="🔄 Reload Keys &amp; Decrypt" Padding="10,4" FontWeight="SemiBold" Foreground="{StaticResource Green}" Click="OnReloadAndDecryptClick"/>
+            </StackPanel>
+
+            <StackPanel>
+                <TextBlock Text="🔐 TLS / HTTPS DECRYPTION HUB (SSLKEYLOGFILE &amp; HTTP/2)" FontSize="15" FontWeight="Bold" FontFamily="Bahnschrift" Foreground="{StaticResource Cyan}"/>
+                <TextBlock Text="Decrypts live TLS 1.2 / TLS 1.3 browser traffic using ephemeral SSLKEYLOGFILE secrets, decodes HTTP/2 HPACK headers, and exposes decrypted HTTPS payloads."
+                           FontSize="11.5" Foreground="{StaticResource Muted}" Margin="0,2,0,0"/>
+            </StackPanel>
+        </DockPanel>
+
+        <!-- Row 1: Browser Keylog Listener & Launch Controls -->
+        <Border Grid.Row="1" Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10,8" Margin="0,0,0,8">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <DockPanel Grid.Row="0" Margin="0,0,0,6">
+                    <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Content="Browse..." Padding="10,3" Margin="0,0,6,0" Click="OnBrowseKeylogClick"
+                                ToolTip="Select an existing SSLKEYLOGFILE (e.g. from Chrome, Firefox, curl, or Wireshark)."/>
+                        <Button x:Name="EnableEnvBtn" Content="🗝️ Enable Windows SSLKEYLOGFILE Env" Padding="10,3" Margin="0,0,6,0"
+                                Foreground="{StaticResource Cyan}" FontWeight="SemiBold" Click="OnEnableKeylogEnvClick"
+                                ToolTip="Set Windows User environment variable SSLKEYLOGFILE so newly started Chrome, Edge, Brave, and Firefox log ephemeral session keys automatically."/>
+                        <Button x:Name="DisableEnvBtn" Content="Remove Env &amp; Clear" Padding="10,3"
+                                Foreground="{StaticResource Magenta}" Click="OnDisableKeylogEnvClick"
+                                ToolTip="Remove Windows User SSLKEYLOGFILE environment variable and clear loaded secrets from memory."/>
+                    </WrapPanel>
+
+                    <DockPanel VerticalAlignment="Center" Margin="0,0,10,0">
+                        <TextBlock DockPanel.Dock="Left" Text="Keylog File:" VerticalAlignment="Center" Foreground="{StaticResource Muted}" Margin="0,0,8,0" FontSize="11.5"/>
+                        <TextBox x:Name="KeylogPathBox" Height="26" VerticalContentAlignment="Center" FontFamily="Consolas" FontSize="11.5"
+                                 ToolTip="Path to NSS SSLKEYLOGFILE secrets file"/>
+                    </DockPanel>
+                </DockPanel>
+
+                <DockPanel Grid.Row="1">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="Launch Keylogged Browser:" VerticalAlignment="Center" Foreground="{StaticResource Muted}" Margin="0,0,8,0" FontSize="11.5"/>
+                        <ComboBox x:Name="BrowserLaunchCombo" Width="175" Height="26" Margin="0,0,6,0" FontSize="11.5"/>
+                        <Button x:Name="LaunchBrowserBtn" Content="🚀 Launch Clean Session" Padding="10,3" Foreground="{StaticResource Amber}" FontWeight="SemiBold"
+                                Click="OnLaunchBrowserClick"
+                                ToolTip="Launches Chrome/Edge/Brave/Firefox with SSLKEYLOGFILE and an isolated temporary profile so your normal open browser tabs don't interfere."/>
+                    </StackPanel>
+
+                    <TextBlock x:Name="BrowserHintText" VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource Amber}" TextWrapping="Wrap" Margin="0,0,12,0"
+                               Text="Checking installed browsers..."/>
+                </DockPanel>
+            </Grid>
+        </Border>
+
+        <!-- Row 2: Sessions List (Left) + Decrypted Payload Inspector (Right) -->
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.05*"/>
+                <ColumnDefinition Width="8"/>
+                <ColumnDefinition Width="1.25*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Left: Captured TLS Sessions -->
+            <DockPanel Grid.Column="0">
+                <TextBlock DockPanel.Dock="Top" x:Name="TlsSessionsHeaderText" Text="CAPTURED TLS / HTTPS SESSIONS (0)" FontSize="11" FontWeight="Bold" Foreground="{StaticResource Cyan}" FontFamily="Bahnschrift" Margin="0,0,0,6"/>
+                <DataGrid x:Name="TlsSessionsGrid" ItemsSource="{Binding SessionRows}" SelectionMode="Single" SelectionChanged="OnSessionSelectionChanged">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="STATUS" Binding="{Binding StatusBadge, Mode=OneWay}" Width="125" FontWeight="Bold"/>
+                        <DataGridTextColumn Header="SNI / HOST" Binding="{Binding HostOrSni, Mode=OneWay}" Width="165" Foreground="{StaticResource Cyan}" FontWeight="SemiBold"/>
+                        <DataGridTextColumn Header="VER / APP" Binding="{Binding VersionAndAppDisplay, Mode=OneWay}" Width="130"/>
+                        <DataGridTextColumn Header="PLAINTEXT" Binding="{Binding PlaintextBytesDisplay, Mode=OneWay}" Width="90" FontFamily="Consolas"/>
+                        <DataGridTextColumn Header="PROCESS" Binding="{Binding ProcessDisplay, Mode=OneWay}" Width="125"/>
+                        <DataGridTextColumn Header="ENDPOINTS" Binding="{Binding EndpointsDisplay, Mode=OneWay}" Width="*" FontFamily="Consolas"/>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </DockPanel>
+
+            <GridSplitter Grid.Column="1" Width="8" HorizontalAlignment="Stretch" Background="Transparent"
+                          ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"/>
+
+            <!-- Right: Decrypted Payload / HTTP2 / Records Viewer -->
+            <Border Grid.Column="2" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="12">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                        <Button x:Name="CarveDecryptedBtn" DockPanel.Dock="Right" Content="🗂️ Carve Decrypted Objects" Padding="10,4" IsEnabled="False"
+                                Foreground="{StaticResource Amber}" FontWeight="SemiBold" Click="OnCarveDecryptedClick"
+                                ToolTip="Run File Carving &amp; SHA-256 VirusTotal hashing on the decrypted HTTP/1.x / HTTP/2 plaintext payload!"/>
+                        <StackPanel Margin="0,0,10,0">
+                            <TextBlock x:Name="SelectedTlsTitle" Text="Select a TLS session to inspect" FontSize="14" FontWeight="Bold" Foreground="{StaticResource Cyan}"/>
+                            <TextBlock x:Name="SelectedTlsDiag" Text="Start packet capture and browse HTTPS pages with keylogging enabled to decrypt TLS 1.2 / 1.3 streams."
+                                       FontSize="11" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                        </StackPanel>
+                    </DockPanel>
+
+                    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
+                        <RadioButton x:Name="SubTabHttp2" Content="🌐 Decoded HTTP/2 &amp; Headers" GroupName="tlsSub" IsChecked="True" Margin="0,0,14,0" FontWeight="SemiBold" Checked="OnSubTabChanged"/>
+                        <RadioButton x:Name="SubTabDialogue" Content="💬 Decrypted Plaintext Stream" GroupName="tlsSub" Margin="0,0,14,0" FontWeight="SemiBold" Checked="OnSubTabChanged"/>
+                        <RadioButton x:Name="SubTabRecords" Content="🔒 TLS Record Layers" GroupName="tlsSub" FontWeight="SemiBold" Checked="OnSubTabChanged"/>
+                    </StackPanel>
+
+                    <!-- View 1: HTTP/2 & HTTP Decoded Exchanges -->
+                    <TextBox x:Name="Http2DecodedBox" Grid.Row="2" IsReadOnly="True" FontFamily="Consolas" FontSize="12" Foreground="{StaticResource Text}"
+                             Background="#0A0E17" BorderBrush="{StaticResource Line}" Padding="8" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" TextWrapping="Wrap"
+                             Text="Decoded HTTP/2 frames (HEADERS/HPACK, DATA, SETTINGS) or HTTP/1.1 requests will appear here."/>
+
+                    <!-- View 2: Decrypted Plaintext Dialogue (Client Cyan vs Server Magenta) -->
+                    <Border x:Name="DialogueBorder" Grid.Row="2" Visibility="Collapsed" Background="#0A0E17" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="3" Padding="4">
+                        <RichTextBox x:Name="DecryptedRichTextBox" IsReadOnly="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                                     Background="#0A0E17" BorderThickness="0" FontFamily="Consolas" FontSize="12" Padding="6"/>
+                    </Border>
+
+                    <!-- View 3: TLS Records Grid -->
+                    <DataGrid x:Name="TlsRecordsGrid" Grid.Row="2" ItemsSource="{Binding SelectedRecordRows}" Visibility="Collapsed" SelectionMode="Single">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="#" Binding="{Binding RecordIndex, Mode=OneWay}" Width="40"/>
+                            <DataGridTextColumn Header="DIR" Binding="{Binding DirectionDisplay, Mode=OneWay}" Width="75"/>
+                            <DataGridTextColumn Header="RECORD / INNER TYPE" Binding="{Binding ContentTypeName, Mode=OneWay}" Width="185" Foreground="{StaticResource Cyan}"/>
+                            <DataGridTextColumn Header="BYTES" Binding="{Binding EncryptedLength, Mode=OneWay}" Width="65"/>
+                            <DataGridTextColumn Header="STATUS" Binding="{Binding StatusBadge, Mode=OneWay}" Width="105"/>
+                            <DataGridTextColumn Header="PREVIEW" Binding="{Binding PlaintextPreview, Mode=OneWay}" Width="*" FontFamily="Consolas"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

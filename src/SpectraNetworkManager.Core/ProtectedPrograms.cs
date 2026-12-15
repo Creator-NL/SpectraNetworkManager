@@ -7,11 +7,15 @@ public static class ProtectedPrograms
     /// Shared runtime components, local servers, and core system utilities that must NEVER be subjected to
     /// kernel-level execution lockout (IFEO debugger redirection to systray.exe).
     /// Redirecting these binaries breaks all local dependent applications across the entire operating system
-    /// (e.g. WebView2 cache access, local Ollama engine, Windows shell components).
+    /// (e.g. WebView2 cache access, SpectraGravity AI Core engine, Windows shell components).
     /// </summary>
     public static readonly HashSet<string> DisallowedExecutionLockoutBinaries = new(StringComparer.OrdinalIgnoreCase)
     {
         "msedgewebview2.exe",
+        "SpectraGravity.App.exe",
+        "SpectraGravity.exe",
+        "SpectraGravity.Server.exe",
+        "llama-server.exe",
         "ollama.exe",
         "ollama_llama_server.exe",
         "ollama app.exe",
@@ -93,7 +97,7 @@ public static class ProtectedPrograms
 
     /// <summary>
     /// Checks whether an executable cannot be subjected to 5-Stage Active Defense Quarantine / IFEO Execution Lockout.
-    /// Shared runtime components like WebView2 and Ollama are strictly protected from execution lockout because
+    /// Shared runtime components like WebView2 and SpectraGravity AI Core are strictly protected from execution lockout because
     /// killing their ability to launch breaks local browser profile caches and local AI inference engines system-wide.
     /// </summary>
     public static bool IsExecutionLockoutProtected(string? path, out string reason)
@@ -107,7 +111,7 @@ public static class ProtectedPrograms
         string fileName = System.IO.Path.GetFileName(path);
         if (DisallowedExecutionLockoutBinaries.Contains(fileName))
         {
-            reason = $"'{fileName}' is a critical shared runtime or system component (e.g. WebView2 cache engine, Ollama local server). Full execution lockout (IFEO) is disabled because it breaks local application profile creation, GPU caches, and dependent services across Windows. If you wish to restrict network access, use a Firewall rule instead.";
+            reason = $"'{fileName}' is a critical shared runtime or system component (e.g. WebView2 cache engine, SpectraGravity AI Core). Full execution lockout (IFEO) is disabled because it breaks local application profile creation, GPU caches, and dependent services across Windows. If you wish to restrict network access, use a Firewall rule instead.";
             return true;
         }
 

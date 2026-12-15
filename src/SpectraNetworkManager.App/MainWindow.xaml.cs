@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
@@ -22,10 +22,12 @@ using SpectraNetworkManager.Core.BrowserGuard;
 using SpectraNetworkManager.Core.Devices;
 using SpectraNetworkManager.Core.Ipc;
 using SpectraNetworkManager.Core.Localization;
+using SpectraNetworkManager.Core.SysMon;
 using SpectraNetworkManager.Platform.Windows;
 using SpectraNetworkManager.Platform.Windows.Ai;
 using SpectraNetworkManager.Platform.Windows.BrowserGuard;
 using SpectraNetworkManager.Platform.Windows.Mobile;
+using SpectraNetworkManager.Platform.Windows.SysMon;
 using SpectraNetworkManager.Sinkhole;
 
 namespace SpectraNetworkManager.Ui;
@@ -44,11 +46,18 @@ public partial class MainWindow : Window
     private readonly AuthenticodeVerifier _signatures = new(new SignatureCache(SignatureCache.DefaultPath));
     private readonly ExecutableHashCache _hashCache = new(ExecutableHashCache.DefaultPath);
     private readonly IpIntelligenceService _ipIntel = new();
+    private readonly IpWhoisLookupService _whoisLookup = new();
+    private CancellationTokenSource? _promptWhoisCts;
     private readonly Dictionary<string, (ProgramSummary Summary, DateTimeOffset Since)> _awaiting = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _alarmed = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<ConnectionKey, ConnectionRow> _rows = new();
     private readonly Dictionary<string, ProgramRow> _programRows = new(StringComparer.OrdinalIgnoreCase);
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly ISysMonProvider _sysMonProvider = new WindowsSysMonProvider();
+    private readonly DispatcherTimer _sysMonTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+    private bool _isSysMonUpdating;
+    private bool _isSysMonPaused;
+    private bool _isSysMonTweaksLoading;
     private readonly ICollectionView _rowsView;
     private readonly ICollectionView _programsView;
     private readonly ICollectionView _startupView;
@@ -69,6 +78,8 @@ public partial class MainWindow : Window
 
     private readonly NetworkHistoryDatabase _historyDb = new();
     private readonly EtwBandwidthMonitor _etw = new();
+    private readonly DownloadRateLimiter _downloadLimiter;
+    private DateTimeOffset _lastEtwHarvestUtc = DateTimeOffset.UtcNow;
     private readonly EtwDnsClientMonitor _dnsEtw = new();
     private System.Windows.Forms.NotifyIcon? _trayIcon;
     private bool _isExiting;
@@ -136,6 +147,7 @@ public partial class MainWindow : Window
     {
         _browserGuardManager = new BrowserGuardManager();
         SingleInstanceManager.BrowserGuardChanged += OnBrowserGuardExternalSignalReceived;
+        SingleInstanceManager.AiAdInvestigationReceived += OnAiAdInvestigationReceived;
         _aiCoordinator = new AiInvestigationCoordinator(
             _processResolver,
             _hashCache,
@@ -162,6 +174,10 @@ public partial class MainWindow : Window
         GuardPendingGrid.ItemsSource = GuardPendingRequests;
         InitPacketCaptureInterfaces();
         InitTvMobileAndBrowserGuardUi();
+        InitThreatHunting();
+        InitAutonomousSentinel();
+        _downloadLimiter = new DownloadRateLimiter(_etw, pid => _suspendController?.IsSuspendedBySentinel(pid) == true);
+        InitMinimalMode();
         DataContext = this;
         AiChatMessages.Add(new AiChatMessage("Spectra AI", "Hello! I am your Spectra AI security assistant. You can ask me questions about any inspected program, network telemetry, suspicious processes, or general security recommendations.", isUser: false));
         DnsAdaptersList.ItemsSource = DnsAdapters;
@@ -202,10 +218,16 @@ public partial class MainWindow : Window
         _promptToast.TrustRequested += OnToastTrust;
         _promptToast.LaterRequested += OnToastLater;
         _promptToast.InspectRequested += OnToastInspect;
+        _promptToast.InvestigateAiRequested += OnToastInvestigateAi;
+        _promptToast.WhoisDetailsRequested += OnPromptWhoisDetailsRequested;
+        WireSentinelToastHandlers();
         Closed += (_, _) =>
         {
+            _promptWhoisCts?.Cancel();
+            _promptWhoisCts?.Dispose();
             _promptToast?.Close();
             _trayIcon?.Dispose();
+            _downloadLimiter.Dispose();
             _etw.Dispose();
             _dnsEtw.Dispose();
             _historyDb.Dispose();
@@ -222,10 +244,12 @@ public partial class MainWindow : Window
             _proxyServer?.Dispose();
             _gatewayRouter?.Dispose();
             _dhcpServer?.Dispose();
+            DisposeAutonomousSentinel();
             _aiDb.Dispose();
         };
 
         _timer.Tick += async (_, _) => await TickAsync();
+        _sysMonTimer.Tick += async (_, _) => await UpdateSysMonTelemetryAsync();
         Loaded += async (_, _) =>
         {
             // Self-Healing: Reconcile and clear any orphaned or protected execution lockouts (IFEO)
@@ -276,8 +300,24 @@ public partial class MainWindow : Window
             DnsFallbackModeBox.IsChecked = _appSettings.Settings.DnsFallbackModeEnabled;
 
             AiHistoryGrid.ItemsSource = AiHistory;
+            SysMonCpuGrid.ItemsSource = _sysMonCpuRows;
+            SysMonVramGrid.ItemsSource = _sysMonVramRows;
+            SysMonRamGrid.ItemsSource = _sysMonRamRows;
+            InitializeSysMonIntervalUi(_appSettings.Settings.SysMonIntervalSeconds);
             AiAutoInvestigateCheck.IsChecked = _appSettings.Settings.AiAutoInvestigateUnverified;
-            AiModelText.Text = _appSettings.Settings.OllamaModel;
+            _suppressAiTwoStepChanged = true;
+            try
+            {
+                if (AiTwoStepCheck != null)
+                    AiTwoStepCheck.IsChecked = _appSettings.Settings.TwoStepSentinelEnabled;
+            }
+            finally
+            {
+                _suppressAiTwoStepChanged = false;
+            }
+            PopulateAiModelCombo(_appSettings.Settings.OllamaModel);
+            PopulateAiSleepCombo(_appSettings.Settings.SpectraGravitySleepTimeoutMinutes);
+            PopulateAiPersonaCombo(_appSettings.Settings.AiPromptPersona);
             LocalizationManager.CurrentLanguage = _appSettings.Settings.Language;
             SetLanguageComboSelected(_appSettings.Settings.Language);
             LocalizationManager.LanguageChanged += ApplyLocalization;
@@ -286,11 +326,25 @@ public partial class MainWindow : Window
             _ = CheckOllamaStatusAsync();
             _ = Task.Run(async () =>
             {
-                try { await QosRateLimiter.ReapplySavedLimitsAsync(); } catch { }
+                try
+                {
+                    if (_isAdmin)
+                    {
+                        await QosRateLimiter.ReapplySavedLimitsAsync();
+                        var savedLimits = QosRateLimiter.LoadStore();
+                        if (savedLimits.Any(x => x.DownloadThrottleRateBitsPerSec > 0))
+                        {
+                            _etw.TryStart();
+                            _downloadLimiter.LoadSavedDownloadLimits(savedLimits);
+                        }
+                    }
+                }
+                catch { }
             });
 
             await TickAsync();
             _timer.Start();
+            ShowQuickStartGuideOnFirstRunIfNeeded();
         };
     }
 
@@ -379,19 +433,42 @@ public partial class MainWindow : Window
 
             if (_engineClient == null && _etw.IsRunning)
             {
-                var bwSamples = _etw.HarvestInterval(1.0);
-                if (bwSamples.Count > 0)
+                if (IsMinimalEtwActive)
                 {
                     var now = DateTimeOffset.UtcNow;
-                    foreach (var sample in bwSamples.Values)
+                    double elapsedSec = Math.Clamp((now - _lastEtwHarvestUtc).TotalSeconds, 0.25, 30.0);
+                    _lastEtwHarvestUtc = now;
+
+                    var bwSamples = _etw.HarvestInterval(elapsedSec);
+                    if (bwSamples.Count > 0)
                     {
-                        var proc = tick.Connections.FirstOrDefault(c => c.Connection.ProcessId == sample.Pid)?.Process;
-                        if (proc?.Path != null)
+                        foreach (var sample in bwSamples.Values)
                         {
-                            _historyDb.RecordBandwidth(now, proc.Path, sample.BytesReceivedPerSec, sample.BytesSentPerSec);
+                            long deltaIn = Math.Max(0L, (long)Math.Round(sample.BytesReceivedPerSec * elapsedSec));
+                            long deltaOut = Math.Max(0L, (long)Math.Round(sample.BytesSentPerSec * elapsedSec));
+                            if (deltaIn == 0 && deltaOut == 0) continue;
+
+                            var proc = tick.Connections.FirstOrDefault(c => c.Connection.ProcessId == sample.Pid)?.Process
+                                       ?? tick.Closed.FirstOrDefault(c => c.Connection.ProcessId == sample.Pid)?.Process
+                                       ?? _processResolver.Resolve(sample.Pid);
+
+                            string? procKey = sample.ResolvedPath
+                                              ?? proc?.Path
+                                              ?? (!NetworkHistoryDatabase.IsSyntheticProgramKey(sample.ResolvedName) ? sample.ResolvedName : null)
+                                              ?? (!NetworkHistoryDatabase.IsSyntheticProgramKey(proc?.Name) ? proc?.Name : null);
+
+                            if (!string.IsNullOrWhiteSpace(procKey) && !NetworkHistoryDatabase.IsSyntheticProgramKey(procKey))
+                            {
+                                _historyDb.RecordBandwidth(now, procKey, deltaIn, deltaOut);
+                            }
                         }
+                        UpdateBandwidthDisplay(bwSamples.Values.ToList());
                     }
-                    UpdateBandwidthDisplay(bwSamples.Values.ToList());
+                }
+                else
+                {
+                    _lastEtwHarvestUtc = DateTimeOffset.UtcNow;
+                    _etw.HarvestInterval(1.0);
                 }
             }
 
@@ -400,8 +477,12 @@ public partial class MainWindow : Window
             IngestDnsQueries();
             RefreshDnsUi();
             UpdateLiveBandwidth();
+            if (IsTrafficViewActive && _tickCount % 3 == 0) _ = RefreshTrafficAsync();
             if (AiTab.IsChecked == true) SyncAiProcessCombo();
             if (TvMobileTab.IsChecked == true && _tickCount % 2 == 0) RefreshTvMobileUi();
+            if (IsMinimalThreatHuntingActive && ThreatHuntingTab?.IsChecked == true && _tickCount % 3 == 0) RefreshThreatHuntingUi();
+            if (IsMinimalCommitMemoryXrayActive && _tickCount % 5 == 0) PollCommitManagerAlerts();
+            if (_tickCount % 5 == 0) CheckSmartTrainingGuardOnTick();
         }
         catch (Exception ex)
         {
@@ -531,6 +612,7 @@ public partial class MainWindow : Window
         foreach (var opened in tick.Opened)
             if (!IsNoise(opened)) AddEvent(tick.Time, "+", opened, opened: true);
 
+        RecordHuntingTelemetryFromConnections(tick.Opened, tick.Connections, tick.Time);
         _lastConnections = tick.Connections;
         var summaries = ProgramAggregator.Summarize(_lastConnections);
         UpdateProgramRows(summaries);
@@ -704,6 +786,10 @@ public partial class MainWindow : Window
 
     private void ShowNextAsk()
     {
+        _promptWhoisCts?.Cancel();
+        _promptWhoisCts?.Dispose();
+        _promptWhoisCts = null;
+
         if (_askCurrent is not null && StandingOf(_askCurrent.Path).IsDecided)
             _askCurrent = null;                                     // already decided somewhere else
 
@@ -722,12 +808,22 @@ public partial class MainWindow : Window
         string more = _askQueue.Count > 0 ? $"   (+{_askQueue.Count} more waiting)" : "";
         string warning = standing.Signature is { IsAlarming: true } ? "   - WARNING: its signature is not valid!" : "";
 
+        string peersDesc = DescribePeers(s);
+        var (remoteIp, reverseHost) = GetPrimaryRemoteIpForPrompt(s);
+        IpWhoisResult? initialWhois = remoteIp is not null
+            ? _whoisLookup.LookupOfflineFallback(remoteIp, _ipIntel, reverseHost)
+            : null;
+        string? whoisLine = initialWhois?.FormatCompactSummary(reverseHost);
+        if (remoteIp is not null && initialWhois is { IsLiveRdap: false, IsPrivateOrLocal: false })
+        {
+            whoisLine = string.IsNullOrWhiteSpace(whoisLine)
+                ? "Looking up WHOIS owner..."
+                : $"{whoisLine} (checking RDAP WHOIS...)";
+        }
+
         string verb = s.Path is not null && _blockedDest.ContainsKey(s.Path) ? "was blocked by strict mode" : "wants to use the network";
         AskTitle.Text = $"{s.Name} {verb}{warning}{more}";
-        AskDetail.Text =
-            $"{s.Path}\n" +
-            $"Signer: {standing.Signature?.Describe() ?? "checking..."}\n" +
-            $"Talking to: {DescribePeers(s)}";
+        AskDetail.Text = FormatPromptDetailText(s.Path, standing, peersDesc, whoisLine);
 
         bool canTrust = standing.Signature is { Status: SignatureStatus.Valid, Publisher: not null } && !standing.PublisherTrusted;
         AskTrustButton.Content = canTrust ? $"Trust {standing.Signature!.Publisher}" : "Trust publisher";
@@ -735,14 +831,132 @@ public partial class MainWindow : Window
         DecisionBar.Visibility = Visibility.Visible;
         if (_appSettings.Settings.InteractiveToastsEnabled)
         {
-            _promptToast?.DisplayPrompt(s, standing, DescribePeers(s), _askQueue.Count);
+            _promptToast?.DisplayPrompt(
+                s,
+                standing,
+                peersDesc,
+                _askQueue.Count,
+                whoisLine,
+                remoteIp?.ToString(),
+                initialWhois,
+                reverseHost);
         }
         else if (Visibility != Visibility.Visible || WindowState == WindowState.Minimized || !IsActive)
         {
             _trayIcon?.ShowBalloonTip(4000, "SpectraNetworkManager: Network Prompt", $"{s.Name} wants to reach the network. Click to review.", System.Windows.Forms.ToolTipIcon.Warning);
         }
 
+        if (remoteIp is not null && initialWhois is { IsPrivateOrLocal: false, IsLiveRdap: false })
+        {
+            var cts = new CancellationTokenSource();
+            _promptWhoisCts = cts;
+            string capturedKey = s.Key;
+            string? capturedPath = s.Path;
+            var capturedStanding = standing;
+            string capturedPeersDesc = peersDesc;
+            _ = EnrichPromptWhoisAsync(capturedKey, capturedPath, capturedStanding, capturedPeersDesc, remoteIp, reverseHost, cts.Token);
+        }
+
         PlayPromptSoundIfEnabled();
+    }
+
+    private static string FormatPromptDetailText(string? path, ProgramStanding standing, string peersDesc, string? whoisLine)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine(path);
+        sb.AppendLine($"Signer: {standing.Signature?.Describe() ?? "checking..."}");
+        sb.Append($"Talking to: {peersDesc}");
+        if (!string.IsNullOrWhiteSpace(whoisLine))
+        {
+            sb.AppendLine();
+            sb.Append($"WHOIS / Owner: {whoisLine}");
+        }
+        return sb.ToString();
+    }
+
+    private (IPAddress? RemoteIp, string? ReverseHost) GetPrimaryRemoteIpForPrompt(ProgramSummary s)
+    {
+        bool lookup = ResolveHosts.IsChecked == true;
+        foreach (var v in _lastConnections)
+        {
+            if (!string.Equals(v.Process.Path ?? v.Process.Name, s.Key, StringComparison.OrdinalIgnoreCase)) continue;
+            if (v.Connection.Protocol != Protocol.Tcp) continue;
+            if (v.Connection.State is not (ConnectionState.Established or ConnectionState.SynSent)) continue;
+            if (v.Connection.Remote is not { } remote) continue;
+            if (Display.IsLocalAddress(remote.Address)) continue;
+
+            var ip = remote.Address.IsIPv4MappedToIPv6 ? remote.Address.MapToIPv4() : remote.Address;
+            string? host = lookup ? _dns.Request(ip) : null;
+            return (ip, host);
+        }
+
+        if (s.Path is not null && _blockedDest.TryGetValue(s.Path, out var blocked) && !string.IsNullOrWhiteSpace(blocked))
+        {
+            int colon = blocked.LastIndexOf(':');
+            string ipCandidate = colon > 0 && !blocked.Contains(']') ? blocked[..colon] : blocked;
+            ipCandidate = ipCandidate.Trim('[', ']');
+            if (IPAddress.TryParse(ipCandidate, out var parsed) && !Display.IsLocalAddress(parsed))
+            {
+                string? host = lookup ? _dns.Request(parsed) : null;
+                return (parsed, host);
+            }
+        }
+
+        return (null, null);
+    }
+
+    private async Task EnrichPromptWhoisAsync(
+        string programKey,
+        string? programPath,
+        ProgramStanding standing,
+        string peersDesc,
+        IPAddress remoteIp,
+        string? initialReverseHost,
+        CancellationToken ct)
+    {
+        try
+        {
+            var result = await _whoisLookup.LookupAsync(remoteIp, _ipIntel, initialReverseHost, ct).ConfigureAwait(false);
+            string? resolvedHost = initialReverseHost ?? _dns.Request(remoteIp);
+            string summary = result.FormatCompactSummary(resolvedHost);
+
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (ct.IsCancellationRequested || _askCurrent is null) return;
+                if (!string.Equals(_askCurrent.Key, programKey, StringComparison.OrdinalIgnoreCase)) return;
+
+                AskDetail.Text = FormatPromptDetailText(programPath, standing, peersDesc, summary);
+                _promptToast?.UpdateWhois(programKey, summary, result, resolvedHost);
+            });
+        }
+        catch (OperationCanceledException) { }
+        catch { }
+    }
+
+    private void OnPromptWhoisDetailsRequested(string ipText, IpWhoisResult? cachedResult, string? reverseDns)
+    {
+        if (!IPAddress.TryParse(ipText, out var parsed)) return;
+
+        var info = cachedResult ?? _whoisLookup.TryGetCached(parsed) ?? _whoisLookup.LookupOfflineFallback(parsed, _ipIntel, reverseDns);
+        string body = info.FormatDetailedReport(reverseDns) + "\n\nOpen the full public RDAP record in your browser?";
+        var choice = MessageBox.Show(
+            this,
+            body,
+            $"WHOIS / Owner Details — {ipText}",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Information);
+
+        if (choice == MessageBoxResult.Yes)
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo($"https://rdap.org/ip/{Uri.EscapeDataString(ipText)}")
+                {
+                    UseShellExecute = true
+                });
+            }
+            catch { }
+        }
     }
 
     private string DescribePeers(ProgramSummary s)
@@ -807,6 +1021,46 @@ public partial class MainWindow : Window
         if (!TryTrustPublisher(StandingOf(path).Signature)) return;
         _askCurrent = null;
         AfterDecision();
+    }
+
+    private void OnAskInvestigateAi(object sender, RoutedEventArgs e)
+    {
+        EscalatePromptProgramToAi(_askCurrent, hideToast: true);
+    }
+
+    private void OnToastInvestigateAi(ProgramSummary s)
+    {
+        EscalatePromptProgramToAi(s, hideToast: true);
+    }
+
+    private void EscalatePromptProgramToAi(ProgramSummary? s, bool hideToast)
+    {
+        if (s is null) return;
+
+        Show();
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+        Activate();
+        Focus();
+
+        if (hideToast)
+        {
+            _promptToast?.Hide();
+        }
+
+        int pid = 0;
+        var runningMatch = Rows.FirstOrDefault(r =>
+            (!string.IsNullOrWhiteSpace(s.Path) && string.Equals(r.Path, s.Path, StringComparison.OrdinalIgnoreCase)) ||
+            string.Equals(r.Program, s.Name, StringComparison.OrdinalIgnoreCase));
+        if (runningMatch != null)
+        {
+            pid = runningMatch.Pid;
+        }
+
+        LaunchAiInvestigation(pid, s.Path, s.Name);
+        StatusText.Text = $"✨ Investigating {s.Name} with Spectra AI — the network prompt stays open above so you can Allow or Block after reviewing.";
     }
 
     private void OnToastAllow(ProgramSummary s)
@@ -1477,7 +1731,7 @@ public partial class MainWindow : Window
 
     private void OnRulesViewQuarantine(object sender, RoutedEventArgs e)
     {
-        QuarantineTab.IsChecked = true;
+        OpenQuarantineView();
     }
 
     private async Task PromptAndQuarantineAsync(string path, string name, string reason = "Quarantined by user")
@@ -1545,7 +1799,7 @@ public partial class MainWindow : Window
                     "Program Quarantined", MessageBoxButton.YesNo, MessageBoxImage.Information);
                 if (viewChoice == MessageBoxResult.Yes)
                 {
-                    QuarantineTab.IsChecked = true;
+                    OpenQuarantineView();
                 }
             }
             else
@@ -2739,6 +2993,8 @@ public partial class MainWindow : Window
             await _quarantineManager.RestoreAllActiveAsync();
             QuarantineManager.RemoveAllExecutionLockouts();
             await BrowserDohGuard.DisableGuardAsync();
+            _downloadLimiter.ClearAllLimits();
+            await QosRateLimiter.RemoveAllLimitsAsync();
 
             int removed = await Task.Run(() => _enforcer.RemoveAll());
             int cleared = _rules.RemoveWhere(r => r.Action == RuleAction.Block);
@@ -3374,6 +3630,11 @@ public partial class MainWindow : Window
             _dnsBusy = false;
             RefreshDnsUi();
         }
+    }
+
+    private void OnOpenDnsTabFromHeaderClick(object sender, RoutedEventArgs e)
+    {
+        DnsTab.IsChecked = true;
     }
 
     private async void OnHeaderDnsClick(object sender, RoutedEventArgs e)
@@ -4457,6 +4718,36 @@ public partial class MainWindow : Window
                 _dnsSwitch.Confirm();
                 AddAlert(DateTimeOffset.Now, "System DNS confirmed. Windows is now using SpectraNetworkManager for DNS.");
                 StatusText.Text = "System DNS is pointing to SpectraNetworkManager.";
+
+                if (!_sink.Settings.AutoStart)
+                {
+                    var autoRes = System.Windows.MessageBox.Show(
+                        this,
+                        "Windows is now pointing to SpectraNetworkManager (127.0.0.1 / ::1) for DNS.\n\n" +
+                        "Do you also want to turn on 'Start the DNS server when SpectraNetworkManager starts'?\n\n" +
+                        "Tip: Leaving DNS auto-start off means Windows DNS queries could stall next time SpectraNetworkManager opens until you manually click Start DNS.",
+                        "Enable DNS Server Auto-Start?",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Question,
+                        MessageBoxResult.Yes);
+
+                    if (autoRes == MessageBoxResult.Yes)
+                    {
+                        _isLoadingDnsSettings = true;
+                        try
+                        {
+                            _sink.Settings.AutoStart = true;
+                            _sink.SaveSettingsOnly(_sink.Settings);
+                            AutoStartDnsBox.IsChecked = true;
+                        }
+                        finally
+                        {
+                            _isLoadingDnsSettings = false;
+                        }
+                        AddAlert(DateTimeOffset.Now, "Enabled 'Start the DNS server when SpectraNetworkManager starts'.");
+                        StatusText.Text = "System DNS is pointing to SpectraNetworkManager (DNS auto-start enabled).";
+                    }
+                }
             }
             else
             {
@@ -4550,10 +4841,17 @@ public partial class MainWindow : Window
     // The badge is cheap and always current; the rest only matters while the DNS tab is visible.
     private void RefreshDnsUi()
     {
-        DnsBadge.Visibility = _sink.IsRunning ? Visibility.Visible : Visibility.Collapsed;
-        HeaderDnsButton.Content = _sink.IsRunning ? "⏹ Stop DNS" : "▶ Start DNS";
-        HeaderDnsButton.Foreground = _sink.IsRunning ? (Brush)FindResource("Amber") : (Brush)FindResource("Cyan");
-        HeaderDnsButton.ToolTip = _sink.IsRunning ? "Stop the running DNS Sinkhole Server" : "Start the DNS Sinkhole Server";
+        bool running = _sink.IsRunning;
+        DnsStateText.Text = running ? "🌐 DNS: ON" : "🌐 DNS: OFF";
+        DnsStateText.Foreground = running ? (Brush)FindResource("Cyan") : (Brush)FindResource("Muted");
+        DnsHeaderBorder.BorderBrush = running ? (Brush)FindResource("Cyan") : (Brush)FindResource("Line");
+        DnsHeaderBorder.Background = running ? (Brush)FindResource("Selected") : (Brush)FindResource("PanelAlt");
+        HeaderDnsButton.Content = "⏻";
+        HeaderDnsButton.Foreground = running ? (Brush)FindResource("Green") : (Brush)FindResource("Muted");
+        HeaderDnsButton.ToolTip = running ? "Turn DNS Sinkhole Server OFF" : "Turn DNS Sinkhole Server ON";
+        DnsBadge.ToolTip = running
+            ? "DNS Sinkhole Server is RUNNING. Click here to open DNS settings, or click ⏻ to turn OFF."
+            : "DNS Sinkhole Server is OFF. Click here to open DNS settings, or click ⏻ to turn ON.";
         if (DnsPanel.Visibility != Visibility.Visible) return;
 
         if (DnsAdapters.Count == 0)
@@ -4769,35 +5067,136 @@ public partial class MainWindow : Window
         _dnsView.Refresh();
     }
 
+    private bool IsTrafficViewActive => ConnectionsTab?.IsChecked == true && ConnectionsSubTabTraffic?.IsChecked == true;
+    private bool IsScannerViewActive => ConnectionsTab?.IsChecked == true && ConnectionsSubTabScanner?.IsChecked == true;
+    private bool IsPacketsViewActive => ConnectionsTab?.IsChecked == true && ConnectionsSubTabPackets?.IsChecked == true;
+    private bool IsRulesListViewActive => RulesTab?.IsChecked == true && RulesSubTabActive?.IsChecked == true;
+    private bool IsQuarantineViewActive => RulesTab?.IsChecked == true && RulesSubTabQuarantine?.IsChecked == true;
+    private bool IsBlocksViewActive => RulesTab?.IsChecked == true && RulesSubTabBlocks?.IsChecked == true;
+
+    private void OpenScannerView()
+    {
+        if (ConnectionsTab != null) ConnectionsTab.IsChecked = true;
+        if (ConnectionsSubTabScanner != null) ConnectionsSubTabScanner.IsChecked = true;
+        OnViewChanged(this, new RoutedEventArgs());
+    }
+
+    private void OpenPacketsView()
+    {
+        if (ConnectionsTab != null) ConnectionsTab.IsChecked = true;
+        if (ConnectionsSubTabPackets != null) ConnectionsSubTabPackets.IsChecked = true;
+        OnViewChanged(this, new RoutedEventArgs());
+    }
+
+    private void OpenQuarantineView()
+    {
+        if (RulesTab != null) RulesTab.IsChecked = true;
+        if (RulesSubTabQuarantine != null) RulesSubTabQuarantine.IsChecked = true;
+    }
+
     private async void OnViewChanged(object sender, RoutedEventArgs e)
     {
         if (!IsLoaded) return;
         ConnectionsPanel.Visibility = ConnectionsTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        UpdateConnectionsSubTabVisibility();
         ProgramsPanel.Visibility = ProgramsTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        StartupPanel.Visibility = StartupTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        TrafficPanel.Visibility = TrafficTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        ScannerPanel.Visibility = ScannerTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        PacketsPanel.Visibility = PacketsTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        UpdateProgramsSubTabVisibility();
         TvMobilePanel.Visibility = TvMobileTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         BrowserGuardPanel.Visibility = BrowserGuardTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         AiPanel.Visibility = AiTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        ThreatHuntingPanel.Visibility = ThreatHuntingTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        SysMonPanel.Visibility = SysMonTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         RulesPanel.Visibility = RulesTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        QuarantinePanel.Visibility = QuarantineTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        UpdateRulesSubTabVisibility();
         StrictPanel.Visibility = StrictTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         DnsPanel.Visibility = DnsTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        BlocksPanel.Visibility = BlocksTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
 
         if (TvMobileTab.IsChecked == true) RefreshTvMobileUi();
         if (BrowserGuardTab.IsChecked == true) RefreshBrowserGuardUi();
         if (AiTab.IsChecked == true) RefreshAiUi();
-        if (ScannerTab.IsChecked == true) InitScannerTargetSubnet();
-        if (StartupTab.IsChecked == true) RefreshStartupItems();
+        if (ThreatHuntingTab.IsChecked == true) RefreshThreatHuntingUi();
+        if (IsScannerViewActive) InitScannerTargetSubnet();
+        if (ProgramsTab.IsChecked == true && ProgramsSubTabStartup?.IsChecked == true) RefreshStartupItems();
         if (StrictTab.IsChecked == true) UpdateStrictUi();
         if (DnsTab.IsChecked == true) RefreshDnsUi();
-        if (RulesTab.IsChecked == true) await RefreshRulesAsync();
-        if (QuarantineTab.IsChecked == true) RefreshQuarantineVault();
-        if (TrafficTab.IsChecked == true) await RefreshTrafficAsync();
-        if (BlocksTab.IsChecked == true) await LoadBlocksAsync();
+        if (IsRulesListViewActive) await RefreshRulesAsync();
+        if (IsQuarantineViewActive) RefreshQuarantineVault();
+        if (IsTrafficViewActive) await RefreshTrafficAsync();
+        if (IsBlocksViewActive) await LoadBlocksAsync();
+        if (SysMonTab.IsChecked == true)
+        {
+            LoadSysMonTweaksUi();
+            _sysMonTimer.Start();
+            _ = UpdateSysMonTelemetryAsync();
+        }
+        else
+        {
+            _sysMonTimer.Stop();
+        }
+    }
+
+    private async void OnConnectionsSubTabChanged(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        UpdateConnectionsSubTabVisibility();
+        if (IsTrafficViewActive)
+        {
+            await RefreshTrafficAsync();
+        }
+        else if (IsScannerViewActive)
+        {
+            InitScannerTargetSubnet();
+        }
+    }
+
+    private void UpdateConnectionsSubTabVisibility()
+    {
+        if (ConnectionsActiveSubPanel == null || ConnectionsTrafficSubPanel == null ||
+            ConnectionsScannerSubPanel == null || ConnectionsPacketsSubPanel == null) return;
+        bool trafficSelected = ConnectionsSubTabTraffic?.IsChecked == true;
+        bool scannerSelected = ConnectionsSubTabScanner?.IsChecked == true;
+        bool packetsSelected = ConnectionsSubTabPackets?.IsChecked == true;
+        ConnectionsActiveSubPanel.Visibility = (!trafficSelected && !scannerSelected && !packetsSelected) ? Visibility.Visible : Visibility.Collapsed;
+        ConnectionsTrafficSubPanel.Visibility = trafficSelected ? Visibility.Visible : Visibility.Collapsed;
+        ConnectionsScannerSubPanel.Visibility = scannerSelected ? Visibility.Visible : Visibility.Collapsed;
+        ConnectionsPacketsSubPanel.Visibility = packetsSelected ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void OnRulesSubTabChanged(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        UpdateRulesSubTabVisibility();
+        if (IsRulesListViewActive) await RefreshRulesAsync();
+        else if (IsQuarantineViewActive) RefreshQuarantineVault();
+        else if (IsBlocksViewActive) await LoadBlocksAsync();
+    }
+
+    private void UpdateRulesSubTabVisibility()
+    {
+        if (RulesActiveSubPanel == null || RulesQuarantineSubPanel == null || RulesBlocksSubPanel == null) return;
+        bool quarantineSelected = RulesSubTabQuarantine?.IsChecked == true;
+        bool blocksSelected = RulesSubTabBlocks?.IsChecked == true;
+        RulesActiveSubPanel.Visibility = (!quarantineSelected && !blocksSelected) ? Visibility.Visible : Visibility.Collapsed;
+        RulesQuarantineSubPanel.Visibility = quarantineSelected ? Visibility.Visible : Visibility.Collapsed;
+        RulesBlocksSubPanel.Visibility = blocksSelected ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnProgramsSubTabChanged(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        UpdateProgramsSubTabVisibility();
+        if (ProgramsSubTabStartup?.IsChecked == true)
+        {
+            RefreshStartupItems();
+        }
+    }
+
+    private void UpdateProgramsSubTabVisibility()
+    {
+        if (ProgramsActiveSubPanel == null || ProgramsStartupSubPanel == null) return;
+        bool startupSelected = ProgramsSubTabStartup?.IsChecked == true;
+        ProgramsActiveSubPanel.Visibility = startupSelected ? Visibility.Collapsed : Visibility.Visible;
+        ProgramsStartupSubPanel.Visibility = startupSelected ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // ---- Startup Manager -------------------------------------------------------------------
@@ -5471,13 +5870,13 @@ public partial class MainWindow : Window
             ? (SolidColorBrush)FindResource("Magenta")
             : (SolidColorBrush)FindResource("Cyan");
 
-        BlockInspectorTimeProtoText.Text = $"{row.Time}  Â·  {row.Protocol}  Â·  {row.Service}";
+        BlockInspectorTimeProtoText.Text = $"{row.Time}  ·  {row.Protocol}  ·  {row.Service}";
 
         // 2. Caller / Process attribution
         BlockInspectorAppNameText.Text = row.CallerDisplayName;
         BlockInspectorPidText.Text = row.Pid > 0 ? row.Pid.ToString() : "0 (System / Kernel Driver)";
         BlockInspectorPathText.Text = string.IsNullOrEmpty(row.Application) || row.Application == "(unknown)"
-            ? "(None â€” Kernel network subsystem)"
+            ? "(None — Kernel network subsystem)"
             : row.Application;
 
         bool hasExeOnDisk = !string.IsNullOrEmpty(row.Application) && row.Application != "(unknown)" && System.IO.File.Exists(row.Application);
@@ -5492,8 +5891,8 @@ public partial class MainWindow : Window
                     if (_selectedBlockRow == row)
                     {
                         BlockInspectorSignerText.Text = sig.Status == SignatureStatus.Valid
-                            ? $"âœ” {sig.Publisher ?? "Valid signature"}"
-                            : (!string.IsNullOrEmpty(sig.Publisher) ? $"âš ï¸ {sig.Publisher} (Unverified)" : "âšª Unsigned executable");
+                            ? $"✔ {sig.Publisher ?? "Valid signature"}"
+                            : (!string.IsNullOrEmpty(sig.Publisher) ? $"⚠️ {sig.Publisher} (Unverified)" : "⚪ Unsigned executable");
                     }
                 });
             });
@@ -5501,7 +5900,7 @@ public partial class MainWindow : Window
         else
         {
             BlockInspectorSignerText.Text = row.CallerDisplayName.StartsWith("Windows", StringComparison.OrdinalIgnoreCase)
-                ? "âœ” Microsoft Windows OS Component"
+                ? "✔ Microsoft Windows OS Component"
                 : "N/A (Driver / Remote Host)";
         }
 
@@ -5944,18 +6343,18 @@ public partial class MainWindow : Window
             var proc = _lastConnections.FirstOrDefault(c => c.Connection.ProcessId == s.Pid)?.Process
                        ?? _monitor.Resolver.Resolve(s.Pid);
 
-            if (proc != null)
+            string? resolvedPath = s.ResolvedPath ?? proc?.Path;
+            string? resolvedName = s.ResolvedName ?? proc?.Name;
+
+            if (!string.IsNullOrWhiteSpace(resolvedPath))
             {
-                if (!string.IsNullOrWhiteSpace(proc.Path))
-                {
-                    var cur = programTotals.GetValueOrDefault(proc.Path);
-                    programTotals[proc.Path] = (cur.In + s.BytesReceivedPerSec, cur.Out + s.BytesSentPerSec);
-                }
-                if (!string.IsNullOrWhiteSpace(proc.Name))
-                {
-                    var cur = programTotals.GetValueOrDefault(proc.Name);
-                    programTotals[proc.Name] = (cur.In + s.BytesReceivedPerSec, cur.Out + s.BytesSentPerSec);
-                }
+                var cur = programTotals.GetValueOrDefault(resolvedPath);
+                programTotals[resolvedPath] = (cur.In + s.BytesReceivedPerSec, cur.Out + s.BytesSentPerSec);
+            }
+            if (!string.IsNullOrWhiteSpace(resolvedName) && !NetworkHistoryDatabase.IsSyntheticProgramKey(resolvedName))
+            {
+                var cur = programTotals.GetValueOrDefault(resolvedName);
+                programTotals[resolvedName] = (cur.In + s.BytesReceivedPerSec, cur.Out + s.BytesSentPerSec);
             }
         }
 
@@ -6179,6 +6578,7 @@ public partial class MainWindow : Window
 
     private async void OnCheckUpdatesClick(object sender, RoutedEventArgs e)
     {
+        if (SettingsPopup != null) SettingsPopup.IsOpen = false;
         await CheckUpdatesAsync(manual: true);
     }
 
@@ -6269,24 +6669,26 @@ public partial class MainWindow : Window
             AdminStateIcon.Text = "🛡️ ";
             AdminStateText.Text = "ADMINISTRATOR";
             AdminStateText.Foreground = (Brush)FindResource("Cyan");
-            AdminStateBadge.BorderBrush = (Brush)FindResource("Cyan");
-            AdminStateBadge.ToolTip = "Running with full Administrator privileges.\nFirewall rules, driver monitoring, and system DNS can be modified directly.";
+            AdminHeaderBorder.BorderBrush = (Brush)FindResource("Cyan");
+            AdminHeaderBorder.Background = (Brush)FindResource("Selected");
+            AdminStateBadge.ToolTip = "Running with full Administrator privileges.\nFirewall rules, driver monitoring, and system DNS can be modified directly.\nClick to switch to Standard User mode.";
 
-            SwitchElevationButton.Content = "👤 Switch to Normal Mode";
-            SwitchElevationButton.Foreground = (Brush)FindResource("Text");
-            SwitchElevationButton.ToolTip = "Restart SpectraNetworkManager in standard user mode without Administrator privileges.";
+            SwitchElevationButton.Content = "⇄";
+            SwitchElevationButton.Foreground = (Brush)FindResource("Cyan");
+            SwitchElevationButton.ToolTip = "Switch to Normal (Standard User) mode without Administrator privileges.";
         }
         else
         {
             AdminStateIcon.Text = "👤 ";
             AdminStateText.Text = "STANDARD USER";
             AdminStateText.Foreground = (Brush)FindResource("Amber");
-            AdminStateBadge.BorderBrush = (Brush)FindResource("Amber");
-            AdminStateBadge.ToolTip = "Running in Standard User mode.\nNot elevated: Blocking, some program names, and the Firewall blocks view need Administrator privileges.\nClick 'Switch to Administrator' to elevate.";
+            AdminHeaderBorder.BorderBrush = (Brush)FindResource("Amber");
+            AdminHeaderBorder.Background = (Brush)FindResource("PanelAlt");
+            AdminStateBadge.ToolTip = "Running in Standard User mode.\nNot elevated: Blocking, some program names, and the Firewall blocks view need Administrator privileges.\nClick to switch to Administrator mode.";
 
-            SwitchElevationButton.Content = "🛡️ Switch to Administrator";
-            SwitchElevationButton.Foreground = (Brush)FindResource("Cyan");
-            SwitchElevationButton.ToolTip = "Restart SpectraNetworkManager with full Administrator privileges (prompts UAC elevation).";
+            SwitchElevationButton.Content = "⇄";
+            SwitchElevationButton.Foreground = (Brush)FindResource("Amber");
+            SwitchElevationButton.ToolTip = "Switch to Administrator mode with elevated privileges (prompts UAC).";
         }
 
         AlwaysAdminCheck.IsChecked = _appSettings.Settings.AlwaysStartAsAdministrator;
@@ -6456,7 +6858,7 @@ public partial class MainWindow : Window
             double dlSpeedPerSec = deltaIn / seconds;
             double ulSpeedPerSec = deltaOut / seconds;
 
-            if (TrafficTab.IsChecked == true)
+            if (IsTrafficViewActive)
             {
                 LiveDownloadSpeedText.Text = FormatBandwidthSpeed(dlSpeedPerSec);
                 LiveUploadSpeedText.Text = FormatBandwidthSpeed(ulSpeedPerSec);
@@ -7161,6 +7563,7 @@ public partial class MainWindow : Window
 
             if (batch.Count > 0)
             {
+                RecordHuntingTelemetryFromPackets(batch);
                 foreach (var p in batch)
                 {
                     CapturedPackets.Add(new PacketRow(p));
@@ -7187,14 +7590,8 @@ public partial class MainWindow : Window
         if (item is not PacketRow row) return false;
         var p = row.Packet;
 
-        if (!string.IsNullOrEmpty(_packetProtocolFilter) && !string.Equals(_packetProtocolFilter, "ALL", StringComparison.OrdinalIgnoreCase))
-        {
-            if (_packetProtocolFilter.Equals("TLS", StringComparison.OrdinalIgnoreCase) && p.Protocol != PacketProtocol.Tls) return false;
-            if (_packetProtocolFilter.Equals("DNS", StringComparison.OrdinalIgnoreCase) && p.Protocol != PacketProtocol.Dns) return false;
-            if (_packetProtocolFilter.Equals("HTTP", StringComparison.OrdinalIgnoreCase) && p.Protocol != PacketProtocol.Http) return false;
-            if (_packetProtocolFilter.Equals("TCP", StringComparison.OrdinalIgnoreCase) && p.Protocol != PacketProtocol.Tcp && p.Protocol != PacketProtocol.Tls && p.Protocol != PacketProtocol.Http) return false;
-            if (_packetProtocolFilter.Equals("UDP", StringComparison.OrdinalIgnoreCase) && p.Protocol != PacketProtocol.Udp && p.Protocol != PacketProtocol.Dns) return false;
-        }
+        if (!p.Protocol.MatchesFilter(_packetProtocolFilter))
+            return false;
 
         if (!string.IsNullOrWhiteSpace(_packetSearchTerm))
         {
@@ -7269,6 +7666,9 @@ public partial class MainWindow : Window
                 "HTTP" => "HTTP",
                 "TCP" => "TCP",
                 "UDP" => "UDP",
+                "SMB2 / SMB3" => "SMB",
+                "Databases (SQL)" => "SQL",
+                "VoIP / RTP Audio" => "RTP",
                 _ => "ALL"
             };
             CapturedPacketsView?.Refresh();
@@ -7288,6 +7688,10 @@ public partial class MainWindow : Window
         CapturedPackets.Clear();
         PacketInspectorDetailsText.Text = "Select a packet in the table above to view dissected protocol headers and decoded metadata.";
         PacketHexBox.Text = "Hex stream preview will appear here.";
+        if (FollowTcpStreamButton != null) FollowTcpStreamButton.IsEnabled = false;
+        if (InspectLatencyButton != null) InspectLatencyButton.IsEnabled = false;
+        if (CarveFilesButton != null) CarveFilesButton.IsEnabled = false;
+        if (DecryptTlsButton != null) DecryptTlsButton.IsEnabled = false;
     }
 
     private void OnPacketsGridSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -7318,13 +7722,28 @@ public partial class MainWindow : Window
         if (!string.IsNullOrEmpty(p.TcpFlags))
         {
             sb.AppendLine($"  TCP Flags:       {p.TcpFlags}");
+            sb.AppendLine($"  Seq / Ack / Win: Seq={p.TcpSequenceNumber} | Ack={p.TcpAckNumber} | Win={p.TcpWindowSize:N0} B");
+            if (p.TcpWindowScaleShift.HasValue || p.TcpMss.HasValue)
+            {
+                string wsPart = p.TcpWindowScaleShift.HasValue ? $"WS=2^{p.TcpWindowScaleShift.Value} ({1 << p.TcpWindowScaleShift.Value}x)" : "WS=-";
+                string mssPart = p.TcpMss.HasValue ? $"MSS={p.TcpMss.Value} B" : "MSS=-";
+                sb.AppendLine($"  TCP Options:     {mssPart} | {wsPart}");
+            }
         }
         sb.AppendLine($"  Payload Length:  {p.PayloadLength} bytes");
         sb.AppendLine();
         sb.AppendLine("APPLICATION / PROTOCOL DISSECTION:");
         if (!string.IsNullOrEmpty(p.HostOrSni))
         {
-            string hostLabel = p.Protocol == PacketProtocol.Tls ? "TLS SNI Hostname" : (p.Protocol == PacketProtocol.Dns ? "DNS Queried Name" : "HTTP Host Header");
+            string hostLabel = p.Protocol switch
+            {
+                PacketProtocol.Tls => "TLS SNI Hostname",
+                PacketProtocol.Dns => "DNS Queried Name",
+                PacketProtocol.Smb => "SMB Share / Path",
+                PacketProtocol.Sql => "Database Target / Op",
+                PacketProtocol.Rtp => "RTP Stream SSRC / Codec",
+                _ => "HTTP Host Header"
+            };
             sb.AppendLine($"  {hostLabel}: {p.HostOrSni}");
         }
         sb.AppendLine($"  Protocol Summary: {p.Info}");
@@ -7334,6 +7753,237 @@ public partial class MainWindow : Window
 
         PacketInspectorDetailsText.Text = sb.ToString();
         PacketHexBox.Text = p.HexDumpPreview;
+        bool isTcpStream = p.Protocol.IsTcpFamily();
+        if (FollowTcpStreamButton != null) FollowTcpStreamButton.IsEnabled = isTcpStream;
+        if (InspectLatencyButton != null) InspectLatencyButton.IsEnabled = isTcpStream;
+        if (CarveFilesButton != null) CarveFilesButton.IsEnabled = isTcpStream;
+        if (DecryptTlsButton != null) DecryptTlsButton.IsEnabled = p.Protocol is PacketProtocol.Tcp or PacketProtocol.Tls;
+        if (PlayRtpAudioButton != null) PlayRtpAudioButton.IsEnabled = p.Protocol == PacketProtocol.Rtp;
+    }
+
+    private void OnFollowTcpStreamClick(object sender, RoutedEventArgs e)
+    {
+        if (PacketsGrid.SelectedItem is not PacketRow row)
+        {
+            Info("Select a TCP, HTTP, TLS, SMB, or SQL packet first to follow its TCP stream.");
+            return;
+        }
+
+        var seed = row.Packet;
+        if (!seed.Protocol.IsTcpFamily())
+        {
+            Info($"Packet #{seed.Id} uses {seed.ProtocolDisplay}. Follow TCP Stream is only available for TCP-family flows (TCP / HTTP / TLS / SMB / SQL).");
+            return;
+        }
+
+        var snapshot = _packetCaptureManager.Buffer.GetSnapshot(maxItems: 10000);
+        var result = TcpStreamReassembler.Reassemble(seed, snapshot);
+        if (result.TotalMatchedPackets == 0)
+        {
+            Info("No matching TCP packets were found in the current capture buffer.");
+            return;
+        }
+
+        var dlg = new FollowTcpStreamWindow(
+            result,
+            openTlsDecryptCallback: () => OpenTlsDecryptionHub(seed)) { Owner = this };
+        dlg.Show();
+    }
+
+    private void OnOpenVoipPlayerClick(object sender, RoutedEventArgs e) => OpenVoipAudioPlayer(null);
+
+    private void OnPlayFlowRtpAudioClick(object sender, RoutedEventArgs e)
+    {
+        var seed = (PacketsGrid.SelectedItem as PacketRow)?.Packet;
+        if (seed != null && seed.Protocol != PacketProtocol.Rtp)
+        {
+            Info($"Packet #{seed.Id} uses {seed.ProtocolDisplay}. Select a VoIP/RTP packet or click 'VoIP Audio...' in the toolbar to inspect all captured RTP streams.");
+            return;
+        }
+        OpenVoipAudioPlayer(seed);
+    }
+
+    private void OpenVoipAudioPlayer(CapturedPacket? seed)
+    {
+        var dlg = new VoipAudioPlayerWindow(
+            () => _packetCaptureManager.Buffer.GetSnapshot(maxItems: 10000),
+            seedPacket: seed) { Owner = this };
+        dlg.Show();
+    }
+
+    private void OnOpenTlsDecryptionHubClick(object sender, RoutedEventArgs e) => OpenTlsDecryptionHub(null);
+
+    private void OnDecryptFlowTlsClick(object sender, RoutedEventArgs e)
+    {
+        var seed = (PacketsGrid.SelectedItem as PacketRow)?.Packet;
+        OpenTlsDecryptionHub(seed);
+    }
+
+    private void OpenTlsDecryptionHub(CapturedPacket? seed)
+    {
+        var dlg = new TlsDecryptionHubWindow(
+            () => _packetCaptureManager.Buffer.GetSnapshot(maxItems: 10000),
+            _appSettings,
+            seedPacket: seed,
+            aiTriageCallback: TriageCarvedObjectWithAi) { Owner = this };
+        dlg.Show();
+    }
+
+    private void OnOpenLatencyDiagnosticsClick(object sender, RoutedEventArgs e)
+    {
+        var snapshot = _packetCaptureManager.Buffer.GetSnapshot(maxItems: 10000);
+        if (snapshot.Count == 0)
+        {
+            var answer = MessageBox.Show(this,
+                "No packets are currently in the live capture buffer.\n\nSwitch to the 'Packets' tab and click '▶ Start Capture' first to measure per-process TCP RTT, window scaling, and SYN→FIN ladder flows.\n\nGo to Packets tab now?",
+                "Latency & Ladder Diagnostics",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Information);
+            if (answer == MessageBoxResult.Yes)
+            {
+                OpenPacketsView();
+            }
+            return;
+        }
+
+        var dlg = new TcpLatencyDiagnosticsWindow(() => _packetCaptureManager.Buffer.GetSnapshot(maxItems: 10000)) { Owner = this };
+        dlg.Show();
+    }
+
+    private void OnInspectFlowLatencyClick(object sender, RoutedEventArgs e)
+    {
+        if (PacketsGrid.SelectedItem is not PacketRow row)
+        {
+            OnOpenLatencyDiagnosticsClick(sender, e);
+            return;
+        }
+
+        var seed = row.Packet;
+        if (!seed.Protocol.IsTcpFamily())
+        {
+            Info($"Packet #{seed.Id} uses {seed.ProtocolDisplay}. RTT & SYN→FIN Ladder diagnostics apply to TCP-family flows (TCP / HTTP / TLS / SMB / SQL).");
+            return;
+        }
+
+        var dlg = new TcpLatencyDiagnosticsWindow(
+            () => _packetCaptureManager.Buffer.GetSnapshot(maxItems: 10000),
+            seedPacket: seed,
+            openLadderTabInitially: true) { Owner = this };
+        dlg.Show();
+    }
+
+    private void OnOpenFileCarverClick(object sender, RoutedEventArgs e)
+    {
+        var snapshot = _packetCaptureManager.Buffer.GetSnapshot(maxItems: 10000);
+        if (snapshot.Count == 0)
+        {
+            var answer = MessageBox.Show(this,
+                "No packets are currently in the capture buffer.\n\nSwitch to the 'Packets' tab and click '▶ Start Capture' to capture HTTP downloads, images, scripts, or executables to carve.\n\nGo to Packets tab now?",
+                "File Carving & Object Extraction",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Information);
+            if (answer == MessageBoxResult.Yes)
+            {
+                OpenPacketsView();
+            }
+            return;
+        }
+
+        var dlg = new FileCarvingWindow(
+            () => _packetCaptureManager.Buffer.GetSnapshot(maxItems: 10000),
+            streamSeed: null,
+            aiTriageCallback: TriageCarvedObjectWithAi) { Owner = this };
+        dlg.Show();
+    }
+
+    private void OnCarveFlowFilesClick(object sender, RoutedEventArgs e)
+    {
+        if (PacketsGrid.SelectedItem is not PacketRow row)
+        {
+            OnOpenFileCarverClick(sender, e);
+            return;
+        }
+
+        var seed = row.Packet;
+        if (!seed.Protocol.IsTcpFamily())
+        {
+            Info($"Packet #{seed.Id} uses {seed.ProtocolDisplay}. Stream file carving applies to TCP-family streams (TCP / HTTP / TLS / SMB / SQL).");
+            return;
+        }
+
+        var dlg = new FileCarvingWindow(
+            () => _packetCaptureManager.Buffer.GetSnapshot(maxItems: 10000),
+            streamSeed: seed,
+            aiTriageCallback: TriageCarvedObjectWithAi) { Owner = this };
+        dlg.Show();
+    }
+
+    private void TriageCarvedObjectWithAi(CarvedStreamObject obj)
+    {
+        AiTab.IsChecked = true;
+        OnViewChanged(AiTab, new RoutedEventArgs());
+        Activate();
+
+        var sb = new StringBuilder();
+        sb.AppendLine($"Please perform a forensic threat triage on a network file carved from live traffic:");
+        sb.AppendLine($"- Filename: {obj.SuggestedFileName} ({obj.Extension}, {obj.ContentType})");
+        sb.AppendLine($"- Size: {obj.SizeBytes:N0} bytes | Category: {obj.Category}");
+        sb.AppendLine($"- SHA-256: {obj.Sha256}");
+        sb.AppendLine($"- Extraction Method: {obj.SourceMethod} ({obj.DetailSummary})");
+        sb.AppendLine($"- Network Source: {obj.HostOrSni} ({obj.ServerEndpoint} -> {obj.ClientEndpoint})");
+        sb.AppendLine($"- Owning Process: {obj.ProcessDisplay}");
+
+        if (obj.Category == CarvedObjectCategory.WebAsset && obj.Data.Length > 0)
+        {
+            string snippet = PromptSanitizer.Sanitize(Encoding.UTF8.GetString(obj.Data, 0, Math.Min(obj.Data.Length, 500)), 450);
+            if (!string.IsNullOrWhiteSpace(snippet))
+            {
+                sb.AppendLine($"- Untrusted Payload Snippet: {snippet}");
+            }
+        }
+
+        sb.AppendLine("Assess security risk, whether this asset/executable looks suspicious or obfuscated, and whether to block the source domain/process or delete the file.");
+        SendAiChatMessage(sb.ToString());
+    }
+
+    private void OnTrafficInspectLatencyClick(object sender, RoutedEventArgs e)
+    {
+        string? procName = null;
+        if (sender is MenuItem mi && ContextMenuService.GetPlacementTarget(mi.Parent) is FrameworkElement target)
+        {
+            if (target == TopTalkersGrid && TopTalkersGrid.SelectedItem is TopTalkerViewModel talker)
+                procName = talker.ProgramName;
+            else if (target == ConnectionHistoryGrid && ConnectionHistoryGrid.SelectedItem is ConnectionHistoryViewModel hist)
+                procName = hist.ProgramName;
+        }
+        else if (TopTalkersGrid.SelectedItem is TopTalkerViewModel t)
+        {
+            procName = t.ProgramName;
+        }
+        else if (ConnectionHistoryGrid.SelectedItem is ConnectionHistoryViewModel h)
+        {
+            procName = h.ProgramName;
+        }
+
+        var snapshot = _packetCaptureManager.Buffer.GetSnapshot(maxItems: 10000);
+        if (snapshot.Count == 0)
+        {
+            var answer = MessageBox.Show(this,
+                $"Packet capture buffer is currently empty, so live RTT / Window Scaling samples have not been collected for {procName ?? "this process"} yet.\n\nSwitch to the 'Packets' tab to start native capture now?",
+                "Start Packet Capture for RTT Analysis",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Information);
+            if (answer == MessageBoxResult.Yes)
+            {
+                OpenPacketsView();
+            }
+            return;
+        }
+
+        var dlg = new TcpLatencyDiagnosticsWindow(
+            () => _packetCaptureManager.Buffer.GetSnapshot(maxItems: 10000),
+            processFilter: procName) { Owner = this };
+        dlg.Show();
     }
 
     private async void OnExportPcapng(object sender, RoutedEventArgs e)
@@ -7813,6 +8463,23 @@ public partial class MainWindow : Window
             bool dohAttempt = matchingQueries.Any(q => q.Domain.Contains("cloudflare-dns") || q.Domain.Contains("dns.google") || q.Domain.Contains("quad9"));
 
             var info = DeviceProtectionEvaluator.Evaluate(dev.Ip, gatewayForwardingDetected ? gatewayIp : null, lastSeen, totalQ, blockedQ, dohAttempt);
+
+            var curfewRule = _sink.Settings.ClientCurfews?.FirstOrDefault(c =>
+                c.Enabled && c.DeviceIp.Trim().Equals(ipStr, StringComparison.OrdinalIgnoreCase));
+            if (curfewRule != null)
+            {
+                bool activeNow = curfewRule.IsActiveAt(DateTime.Now);
+                string scope = curfewRule.BlockAllTraffic ? "All Traffic" : "Entertainment/Social";
+                string curfewBadge = activeNow ? " 🌙" : " ⏰";
+                string curfewNote = activeNow
+                    ? $"🌙 BEDTIME CURFEW ACTIVE ({curfewRule.StartTime}-{curfewRule.EndTime}, {scope}). "
+                    : $"⏰ Curfew scheduled ({curfewRule.StartTime}-{curfewRule.EndTime}, {scope}). ";
+                info = info with
+                {
+                    BadgeText = info.BadgeText + curfewBadge,
+                    Description = curfewNote + info.Description
+                };
+            }
 
             switch (info.Level)
             {
@@ -8464,7 +9131,7 @@ public partial class MainWindow : Window
                 case "TvMobile": TvMobileTab.IsChecked = true; break;
                 case "Strict": StrictTab.IsChecked = true; break;
                 case "Programs": ProgramsTab.IsChecked = true; break;
-                case "Quarantine": QuarantineTab.IsChecked = true; break;
+                case "Quarantine": OpenQuarantineView(); break;
             }
         }
     }
@@ -8579,58 +9246,172 @@ public partial class MainWindow : Window
         }
     }
 
-    // ---- Outbound QoS Bandwidth Rate Limiter --------------------------------------------------
+    // ---- Traffic Limiter (Download & Upload Bandwidth Control) -------------------------------
+
+    private async void OnSetConnectionDownloadLimit(object sender, RoutedEventArgs e)
+    {
+        if (ConnectionsGrid.SelectedItem is ConnectionRow row)
+            await PromptAndApplyTrafficLimitAsync(row.Path, TrafficDirectionMode.Download);
+    }
 
     private async void OnSetConnectionUploadLimit(object sender, RoutedEventArgs e)
     {
-        if (ConnectionsGrid.SelectedItem is ConnectionRow row && !string.IsNullOrEmpty(row.Path))
-        {
-            await PromptAndApplyQosLimitAsync(row.Path);
-        }
+        if (ConnectionsGrid.SelectedItem is ConnectionRow row)
+            await PromptAndApplyTrafficLimitAsync(row.Path, TrafficDirectionMode.Upload);
+    }
+
+    private async void OnRemoveConnectionTrafficLimits(object sender, RoutedEventArgs e)
+    {
+        if (ConnectionsGrid.SelectedItem is ConnectionRow row)
+            await RemoveAllTrafficLimitsForExeAsync(row.Path);
+    }
+
+    private async void OnSetProgramDownloadLimit(object sender, RoutedEventArgs e)
+    {
+        if (ProgramsGrid.SelectedItem is ProgramRow row)
+            await PromptAndApplyTrafficLimitAsync(row.Path, TrafficDirectionMode.Download);
     }
 
     private async void OnSetProgramUploadLimit(object sender, RoutedEventArgs e)
     {
-        if (ProgramsGrid.SelectedItem is ProgramRow row && !string.IsNullOrEmpty(row.Path))
-        {
-            await PromptAndApplyQosLimitAsync(row.Path);
-        }
+        if (ProgramsGrid.SelectedItem is ProgramRow row)
+            await PromptAndApplyTrafficLimitAsync(row.Path, TrafficDirectionMode.Upload);
     }
 
-    private async Task PromptAndApplyQosLimitAsync(string exePath)
+    private async void OnRemoveProgramTrafficLimits(object sender, RoutedEventArgs e)
     {
-        if (!_isAdmin)
+        if (ProgramsGrid.SelectedItem is ProgramRow row)
+            await RemoveAllTrafficLimitsForExeAsync(row.Path);
+    }
+
+    private string? ResolveSelectedTrafficProgramPath(object sender)
+    {
+        DependencyObject? cur = sender as DependencyObject;
+        while (cur is not null && cur is not System.Windows.Controls.ContextMenu)
         {
-            Info("Managing network speed limits requires Administrator privileges to configure Windows NetQoS policies.");
+            cur = LogicalTreeHelper.GetParent(cur);
+        }
+
+        if (cur is System.Windows.Controls.ContextMenu cm)
+        {
+            if (cm.PlacementTarget == TopTalkersGrid && TopTalkersGrid.SelectedItem is TopTalkerViewModel t)
+                return t.Program;
+            if (cm.PlacementTarget == ConnectionHistoryGrid && ConnectionHistoryGrid.SelectedItem is ConnectionHistoryViewModel h)
+                return h.Program;
+        }
+
+        if (TopTalkersGrid.SelectedItem is TopTalkerViewModel topFallback)
+            return topFallback.Program;
+        if (ConnectionHistoryGrid.SelectedItem is ConnectionHistoryViewModel histFallback)
+            return histFallback.Program;
+
+        return null;
+    }
+
+    private async void OnSetTrafficTalkerDownloadLimit(object sender, RoutedEventArgs e)
+    {
+        await PromptAndApplyTrafficLimitAsync(ResolveSelectedTrafficProgramPath(sender), TrafficDirectionMode.Download);
+    }
+
+    private async void OnSetTrafficTalkerUploadLimit(object sender, RoutedEventArgs e)
+    {
+        await PromptAndApplyTrafficLimitAsync(ResolveSelectedTrafficProgramPath(sender), TrafficDirectionMode.Upload);
+    }
+
+    private async void OnRemoveTrafficTalkerLimits(object sender, RoutedEventArgs e)
+    {
+        await RemoveAllTrafficLimitsForExeAsync(ResolveSelectedTrafficProgramPath(sender));
+    }
+
+    private async Task RemoveAllTrafficLimitsForExeAsync(string? exePath)
+    {
+        if (string.IsNullOrWhiteSpace(exePath) || (!exePath.Contains('\\') && !exePath.Contains('/')))
+        {
+            Info("Select an application with a valid executable path to manage Traffic Limiter settings.");
             return;
         }
 
-        var store = QosRateLimiter.LoadStore();
-        var existing = store.FirstOrDefault(x => string.Equals(x.ExePath, exePath, StringComparison.OrdinalIgnoreCase));
-        long currentRate = existing?.ThrottleRateBitsPerSec ?? 0;
-
-        var dlg = new QosSpeedDialog(exePath, currentRate) { Owner = this };
-        if (dlg.ShowDialog() == true)
+        if (!_isAdmin)
         {
-            long newRate = dlg.SelectedBitsPerSec;
-            try
+            Info("Managing Traffic Limiter rules requires Administrator privileges.");
+            return;
+        }
+
+        try
+        {
+            _downloadLimiter.RemoveDownloadLimit(exePath);
+            await QosRateLimiter.RemoveLimitAsync(exePath);
+            string appName = Path.GetFileName(exePath);
+            StatusText.Text = $"Removed all Download & Upload speed limits for {appName}.";
+            Info($"Removed all Download & Upload speed limits for {appName}. Traffic is now unrestricted.");
+        }
+        catch (Exception ex)
+        {
+            Error("Failed to remove traffic speed limits", ex);
+        }
+    }
+
+    private async Task PromptAndApplyTrafficLimitAsync(string? exePath, TrafficDirectionMode initialMode)
+    {
+        if (string.IsNullOrWhiteSpace(exePath) || (!exePath.Contains('\\') && !exePath.Contains('/')))
+        {
+            Info("Select an application with a valid executable path to configure Traffic Limiter.");
+            return;
+        }
+
+        if (!_isAdmin)
+        {
+            Info("Managing Traffic Limiter speed limits requires Administrator privileges (Windows NetQoS & ETW kernel telemetry).");
+            return;
+        }
+
+        var existing = QosRateLimiter.GetEntry(exePath);
+        long currentUpload = existing?.ThrottleRateBitsPerSec ?? 0;
+        long currentDownload = existing?.DownloadThrottleRateBitsPerSec ?? 0;
+
+        var dlg = new QosSpeedDialog(exePath, currentUpload, currentDownload, initialMode) { Owner = this };
+        if (dlg.ShowDialog() != true)
+            return;
+
+        long newUpload = dlg.SelectedUploadBitsPerSec;
+        long newDownload = dlg.SelectedDownloadBitsPerSec;
+        string appName = Path.GetFileName(exePath);
+
+        try
+        {
+            if (newUpload <= 0 && newDownload <= 0)
             {
-                if (newRate <= 0)
-                {
-                    await QosRateLimiter.RemoveLimitAsync(exePath);
-                    Info($"Upload speed limit removed for {Path.GetFileName(exePath)}. Traffic is now unrestricted.");
-                }
-                else
-                {
-                    await QosRateLimiter.SetLimitAsync(exePath, newRate);
-                    string disp = newRate >= 1_000_000 ? $"{newRate / 1_000_000.0:F1} Mbps" : $"{newRate / 1_000.0:F0} Kbps";
-                    Info($"⚡ Upload speed for {Path.GetFileName(exePath)} throttled to maximum {disp} via Windows NetQoS.");
-                }
+                _downloadLimiter.RemoveDownloadLimit(exePath);
+                await QosRateLimiter.RemoveLimitAsync(exePath);
+                StatusText.Text = $"Traffic limits cleared for {appName} (Download & Upload unrestricted).";
+                Info($"Speed limits removed for {appName}. Both Download and Upload traffic are now unrestricted.");
+                return;
             }
-            catch (Exception ex)
+
+            if (newUpload != currentUpload)
             {
-                Error("Failed to apply QoS speed limit", ex);
+                await QosRateLimiter.SetUploadLimitAsync(exePath, newUpload);
             }
+
+            QosRateLimiter.SetDownloadLimitInStore(exePath, newDownload);
+            if (newDownload > 0)
+            {
+                _etw.TryStart();
+                _downloadLimiter.SetDownloadLimit(exePath, newDownload);
+            }
+            else
+            {
+                _downloadLimiter.RemoveDownloadLimit(exePath);
+            }
+
+            string dlSummary = QosLimitEntry.FormatRate(newDownload);
+            string ulSummary = QosLimitEntry.FormatRate(newUpload);
+            StatusText.Text = $"⚡ Traffic Limiter ({appName}) -> Download: {dlSummary} | Upload: {ulSummary}";
+            Info($"⚡ Traffic Limiter applied for {appName}:\n\n• ⬇️ Download Limit: {dlSummary}\n• ⬆️ Upload Limit: {ulSummary}");
+        }
+        catch (Exception ex)
+        {
+            Error("Failed to apply Traffic Limiter settings", ex);
         }
     }
 
@@ -8675,13 +9456,37 @@ public partial class MainWindow : Window
         }
 
         string? prevSelectedId = (BrowserGuardGrid?.SelectedItem as BrowserGuardRuleRow)?.Id;
+        string search = GuardSearchBox?.Text?.Trim() ?? "";
+        string sortMode = (GuardSortCombo?.SelectedItem as ComboBoxItem)?.Tag as string ?? "Newest";
+
+        var rows = _browserGuardManager.Config.CustomRules
+            .Select(rule => new BrowserGuardRuleRow(rule, OnRuleRowToggled))
+            .Where(r => string.IsNullOrEmpty(search) ||
+                        r.Title.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+                        r.Pattern.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+                        r.Description.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+                        r.DateAddedDisplay.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+                        r.Domain.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+                        r.ResourceType.Contains(search, StringComparison.OrdinalIgnoreCase));
+
+        IEnumerable<BrowserGuardRuleRow> ordered = sortMode switch
+        {
+            "Oldest" => rows.OrderBy(r => r.AddedLocal.HasValue ? 0 : 1)
+                            .ThenBy(r => r.AddedSortKey)
+                            .ThenBy(r => r.Title, StringComparer.OrdinalIgnoreCase),
+            "Title" => rows.OrderBy(r => r.Title, StringComparer.OrdinalIgnoreCase)
+                           .ThenByDescending(r => r.AddedSortKey),
+            "Default" => rows,
+            _ => rows.OrderByDescending(r => r.AddedSortKey)
+                     .ThenBy(r => r.Title, StringComparer.OrdinalIgnoreCase)
+        };
+
         BrowserGuardRules.Clear();
         BrowserGuardRuleRow? reselected = null;
-        foreach (var rule in _browserGuardManager.Config.CustomRules)
+        foreach (var rRow in ordered)
         {
-            var rRow = new BrowserGuardRuleRow(rule, OnRuleRowToggled);
             BrowserGuardRules.Add(rRow);
-            if (rule.Id == prevSelectedId) reselected = rRow;
+            if (rRow.Id == prevSelectedId) reselected = rRow;
         }
 
         GuardPendingRequests.Clear();
@@ -9360,12 +10165,13 @@ public partial class MainWindow : Window
         try
         {
             string lang = LocalizationManager.IsDutch ? "Nederlands" : "English";
-            string model = AiModelText.Text.Trim();
+            string model = GetSelectedAiModel();
             var report = await _aiCoordinator.InvestigateDomainAsync(
                 cleanDomain, row.Client, row.Type, row.Result, row.Detail, row.IsBlocked, lang, model);
 
             DisplayAiReport(report);
             await RefreshAiHistoryAsync();
+            _ = CheckOllamaStatusAsync();
             StatusText.Text = $"Spectra AI Domain Analysis Complete: {cleanDomain} — {report.FormatVerdictBadge()} (Risk: {report.RiskScore}/100)";
         }
         catch (Exception ex)
@@ -9491,6 +10297,39 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnSetDeviceCurfewClick(object sender, RoutedEventArgs e)
+    {
+        if (TvMobileGrid.SelectedItem is not TvMobileDeviceRow row)
+        {
+            Info("Select a device in the TV & Mobile list first to configure a bedtime curfew.");
+            return;
+        }
+
+        _sink.Settings.ClientCurfews ??= new List<DeviceCurfewRule>();
+        var existing = _sink.Settings.ClientCurfews.FirstOrDefault(c =>
+            c.DeviceIp.Trim().Equals(row.IpString, StringComparison.OrdinalIgnoreCase));
+
+        var dlg = new DeviceCurfewDialog(row.IpString, row.Hostname, existing) { Owner = this };
+        if (dlg.ShowDialog() != true) return;
+
+        _sink.Settings.ClientCurfews.RemoveAll(c =>
+            c.DeviceIp.Trim().Equals(row.IpString, StringComparison.OrdinalIgnoreCase));
+
+        if (!dlg.RemoveRequested && dlg.ResultingRule != null)
+        {
+            _sink.Settings.ClientCurfews.Add(dlg.ResultingRule);
+            StatusText.Text = $"🌙 Curfew scheduled for {row.Hostname} ({row.IpString}): {dlg.ResultingRule.StartTime}-{dlg.ResultingRule.EndTime}.";
+        }
+        else
+        {
+            StatusText.Text = $"Curfew removed for {row.Hostname} ({row.IpString}).";
+        }
+
+        _sink.SaveSettingsOnly(_sink.Settings);
+        _sink.Cache.Clear();
+        RefreshTvMobileUi();
+    }
+
     private void OnContextShowGuide(object sender, RoutedEventArgs e)
     {
         if (TvMobileGrid.SelectedItem is TvMobileDeviceRow row)
@@ -9505,8 +10344,7 @@ public partial class MainWindow : Window
     {
         if (TvMobileGrid.SelectedItem is TvMobileDeviceRow row)
         {
-            ScannerTab.IsChecked = true;
-            OnViewChanged(this, new RoutedEventArgs());
+            OpenScannerView();
             ScannerTargetBox.Text = row.IpString;
             ScannerProfileCombo.SelectedIndex = 1;
             OnStartScan(sender, e);
@@ -9578,6 +10416,46 @@ public partial class MainWindow : Window
         {
             DebounceReloadBrowserGuard();
         });
+    }
+
+    private void OnAiAdInvestigationReceived()
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            _browserGuardManager.Load();
+            RefreshBrowserGuardUi();
+
+            var latest = _browserGuardManager.Config.RecentAdInvestigations?.FirstOrDefault();
+            if (latest != null)
+            {
+                UpdateAiSummaryBanner(latest);
+                StatusText.Text = $"🤖 AI Countermeasure Applied ({latest.Domain}): {latest.IdentifiedSummary}";
+            }
+        });
+    }
+
+    private void UpdateAiSummaryBanner(AdInvestigationRecord? latest)
+    {
+        if (GuardAiSummaryBanner == null || latest == null) return;
+        GuardAiSummaryTitleText.Text = $"🤖 {latest.Domain} — {latest.Classification} ({latest.EngineUsed})";
+        GuardAiSummaryDetailText.Text = $"• {latest.IdentifiedSummary}\n• {latest.ActionTakenSummary}\n• Layout: {latest.LayoutRepairSummary}";
+        GuardAiSummaryBanner.Visibility = Visibility.Visible;
+    }
+
+    private void OnOpenAiAdInvestigatorClick(object sender, RoutedEventArgs e)
+    {
+        var dlg = new AiAdInvestigatorWindow(
+            _browserGuardManager,
+            _appSettings,
+            _aiCoordinator.Ollama,
+            onRulesChangedCallback: () => Dispatcher.BeginInvoke(RefreshBrowserGuardUi)) { Owner = this };
+        dlg.Show();
+    }
+
+    private void OnDismissAiSummaryBannerClick(object sender, RoutedEventArgs e)
+    {
+        if (GuardAiSummaryBanner != null)
+            GuardAiSummaryBanner.Visibility = Visibility.Collapsed;
     }
 
     private void DebounceReloadBrowserGuard()
@@ -9908,6 +10786,48 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnBrowserGuardFilterChanged(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        RefreshBrowserGuardUi();
+    }
+
+    private void OnCheckRemoveBrowserGuardDuplicatesClick(object sender, RoutedEventArgs e)
+    {
+        var groups = _browserGuardManager.FindDuplicateGroups();
+        if (groups.Count == 0)
+        {
+            Info("No duplicate Browser Guard rules were found. Your rules list is already clean.");
+            StatusText.Text = "Browser Guard duplicate check complete — 0 duplicates found.";
+            return;
+        }
+
+        int totalDuplicates = groups.Sum(g => g.Duplicates.Count);
+        var previewLines = groups
+            .Take(8)
+            .Select(g =>
+            {
+                string label = !string.IsNullOrWhiteSpace(g.KeptRule.Title) ? g.KeptRule.Title : g.KeptRule.Pattern;
+                return $"• {label} ({g.Duplicates.Count + 1} copies -> keep 1, remove {g.Duplicates.Count})";
+            });
+        string preview = string.Join("\n", previewLines);
+        if (groups.Count > 8)
+        {
+            preview += $"\n...and {groups.Count - 8} more duplicate group(s).";
+        }
+
+        string message = $"Found {totalDuplicates} duplicate Browser Guard rule(s) across {groups.Count} group(s):\n\n{preview}\n\nKeep the best rule in each group (preserving built-in rules, titles, and dates) and remove the redundant copies?";
+        if (!Confirm(message, "Remove Duplicate Browser Guard Rules"))
+        {
+            return;
+        }
+
+        int removed = _browserGuardManager.RemoveDuplicates();
+        RefreshBrowserGuardUi();
+        StatusText.Text = $"Removed {removed} duplicate Browser Guard rule(s).";
+        Info($"Cleaned up {removed} duplicate Browser Guard rule(s).");
+    }
+
     private void OnBrowserGuardSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (BrowserGuardGrid.SelectedItem is BrowserGuardRuleRow row)
@@ -9953,6 +10873,15 @@ public partial class MainWindow : Window
             GuardInspectorRemoveBtn.Opacity = 0.4;
             GuardInspectorRemoveBtn.ToolTip = "Built-in protection rules cannot be deleted. Uncheck 'Active' to disable.";
         }
+        else if (string.Equals(row.Source, "AI", StringComparison.OrdinalIgnoreCase))
+        {
+            GuardInspectorTypeBadge.Background = new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0x2B, 0xD6));
+            GuardInspectorTypeText.Text = "🤖 AI-GENERATED";
+            GuardInspectorTypeText.Foreground = (Brush)FindResource("Magenta");
+            GuardInspectorRemoveBtn.IsEnabled = true;
+            GuardInspectorRemoveBtn.Opacity = 1.0;
+            GuardInspectorRemoveBtn.ToolTip = "Permanently removes this AI-generated rule.";
+        }
         else
         {
             GuardInspectorTypeBadge.Background = new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xB8, 0x00));
@@ -9967,15 +10896,21 @@ public partial class MainWindow : Window
         GuardInspectorPatternText.Text = row.Pattern;
         GuardInspectorDnrText.Text = row.DnrFilter;
 
-        GuardInspectorResourceText.Text = row.ResourceType switch
+        GuardInspectorResourceText.Text = row.Rule.ResourceType switch
         {
             "main_frame" => "main_frame (intercepts full top-level web page loads / navigation)",
             "media" => "media (intercepts streaming video / audio data chunks)",
             "xmlhttprequest" => "xmlhttprequest (intercepts background fetch, AJAX, and API beacons)",
             "sub_frame" => "sub_frame (intercepts embedded iframes)",
             "script" => "script (intercepts external JavaScript execution)",
+            "cosmetic" => $"cosmetic (DOM CSS hiding on {(string.IsNullOrWhiteSpace(row.Domain) ? "matching sites" : row.Domain)}{(row.RestoreBodyScroll ? " + 🔓 Restores Page Scrolling" : "")})",
             _ => "all (intercepts top-level pages, streaming media, XHR, and scripts)"
         };
+
+        if (GuardInspectorAddedText != null)
+        {
+            GuardInspectorAddedText.Text = row.DateAddedDisplay;
+        }
 
         if (BrowserGuardManager.TryExtractYouTubeVideoId(row.Pattern, out string videoId))
         {
@@ -10085,19 +11020,23 @@ public partial class MainWindow : Window
     {
         // Update tabs
         ConnectionsTab.Content = LocalizationManager.T("TabConnections");
+        if (ConnectionsSubTabActive != null) ConnectionsSubTabActive.Content = "🔌 " + LocalizationManager.T("SubTabActive");
+        if (ConnectionsSubTabTraffic != null) ConnectionsSubTabTraffic.Content = "📊 " + LocalizationManager.T("TabTraffic");
+        if (ConnectionsSubTabScanner != null) ConnectionsSubTabScanner.Content = "🛰️ " + LocalizationManager.T("TabScanner");
+        if (ConnectionsSubTabPackets != null) ConnectionsSubTabPackets.Content = "🔬 " + LocalizationManager.T("TabPackets");
         ProgramsTab.Content = LocalizationManager.T("TabPrograms");
-        StartupTab.Content = LocalizationManager.T("TabStartup");
-        TrafficTab.Content = LocalizationManager.T("TabTraffic");
-        ScannerTab.Content = LocalizationManager.T("TabScanner");
-        PacketsTab.Content = LocalizationManager.T("TabPackets");
+        if (ProgramsSubTabActive != null) ProgramsSubTabActive.Content = "📦 " + LocalizationManager.T("SubTabActive");
+        if (ProgramsSubTabStartup != null) ProgramsSubTabStartup.Content = "🚀 " + LocalizationManager.T("TabStartup");
         TvMobileTab.Content = LocalizationManager.T("TabTvMobile");
         BrowserGuardTab.Content = LocalizationManager.T("TabBrowserGuard");
         AiTab.Content = LocalizationManager.T("TabAi");
+        if (ThreatHuntingTab != null) ThreatHuntingTab.Content = "🎯 " + LocalizationManager.T("TabThreatHunting");
         RulesTab.Content = LocalizationManager.T("TabRules");
-        QuarantineTab.Content = LocalizationManager.T("TabQuarantine");
+        if (RulesSubTabActive != null) RulesSubTabActive.Content = "📜 " + LocalizationManager.T("SubTabActive");
+        if (RulesSubTabQuarantine != null) RulesSubTabQuarantine.Content = "🔒 " + LocalizationManager.T("TabQuarantine");
+        if (RulesSubTabBlocks != null) RulesSubTabBlocks.Content = "🚫 " + LocalizationManager.T("TabBlocks");
         StrictTab.Content = LocalizationManager.T("TabStrictMode");
         DnsTab.Content = LocalizationManager.T("TabDns");
-        BlocksTab.Content = LocalizationManager.T("TabBlocks");
 
         // Update toolbar checkboxes & settings
         if (SettingsButton != null) SettingsButton.Content = "⚙️ " + LocalizationManager.T("SettingsButton");
@@ -10110,6 +11049,7 @@ public partial class MainWindow : Window
         if (SettingsMaintenanceText != null) SettingsMaintenanceText.Text = LocalizationManager.T("SettingsMaintenance");
         if (SystemAuditButton != null) SystemAuditButton.Content = LocalizationManager.T("SettingsAuditButton");
         if (CleanDataButton != null) CleanDataButton.Content = LocalizationManager.T("SettingsCleanButton");
+        if (CheckUpdatesButton != null) CheckUpdatesButton.Content = LocalizationManager.T("SettingsCheckUpdatesButton");
 
         // Update AI UI elements
         AiSelectProcessLabel.Text = LocalizationManager.T("AiSelectProcess");
@@ -10117,6 +11057,7 @@ public partial class MainWindow : Window
         AiInvestigateButton.Content = LocalizationManager.T("AiRunInvestigation");
         AiAutoInvestigateCheck.Content = LocalizationManager.T("AiAutoInvestigate");
         AiTestLlmButton.Content = "🔄 " + LocalizationManager.T("AiTestOllama");
+        if (AiLaunchSpectraGravityButton != null) AiLaunchSpectraGravityButton.Content = LocalizationManager.T("AiLaunchSpectraGravity");
         AiRiskScoreHeader.Text = LocalizationManager.T("AiRiskScore");
         AiSummaryHeader.Text = LocalizationManager.T("AiExecutiveSummary");
         AiFindingsHeader.Text = LocalizationManager.T("AiKeyFindings");
@@ -10308,9 +11249,11 @@ public partial class MainWindow : Window
         }
     }
 
+    private string? _aiSelectedName;
+
     private async void OnRunAiInvestigationClick(object? sender, RoutedEventArgs? e)
     {
-        if (_aiSelectedPid <= 0 && string.IsNullOrWhiteSpace(_aiSelectedPath))
+        if (_aiSelectedPid <= 0 && string.IsNullOrWhiteSpace(_aiSelectedPath) && string.IsNullOrWhiteSpace(_aiSelectedName))
         {
             Info("Please select a running process or browse an executable file first.");
             return;
@@ -10326,22 +11269,39 @@ public partial class MainWindow : Window
             var sockets = _localInventory.GetLocalInventory().OpenPorts;
             var recentConns = await _historyDb.GetRecentConnectionsAsync(50);
             string lang = LocalizationManager.IsDutch ? "Nederlands" : "English";
-            string model = AiModelText.Text.Trim();
+            string model = GetSelectedAiModel();
+            bool twoStep = _appSettings.Settings.TwoStepSentinelEnabled || AiTwoStepCheck?.IsChecked == true;
+            string persona = _appSettings.Settings.AiPromptPersona;
+            string? customPersona = _appSettings.Settings.AiCustomPersonaPrompt;
+
+            string? fallbackName = !string.IsNullOrWhiteSpace(_aiSelectedName)
+                ? _aiSelectedName
+                : (!string.IsNullOrWhiteSpace(_aiSelectedPath) ? Path.GetFileName(_aiSelectedPath) : null);
+
+            var historicalBaseline = _sentinelBaselineStore?.GetBaseline(_aiSelectedPath, fallbackName);
+            var historicalDecisions = _sentinelBaselineStore?.GetDecisionsForProgram(_aiSelectedPath, fallbackName, 10);
+            var historicalDecision = historicalDecisions is { Count: > 0 } ? historicalDecisions[0] : null;
 
             InvestigationReport report;
             if (_aiSelectedPid > 0)
             {
                 report = await _aiCoordinator.InvestigatePidAsync(
-                    _aiSelectedPid, lang, model, startupList, sockets, recentConns);
+                    _aiSelectedPid, lang, model, startupList, sockets, recentConns, twoStepEnabled: twoStep,
+                    persona: persona, customPersonaPrompt: customPersona,
+                    fallbackProcessName: fallbackName, fallbackExecutablePath: _aiSelectedPath,
+                    historicalDecision: historicalDecision, historicalBaseline: historicalBaseline);
             }
             else
             {
                 report = await _aiCoordinator.InvestigatePathAsync(
-                    _aiSelectedPath!, lang, model, startupList, sockets, recentConns);
+                    _aiSelectedPath ?? fallbackName ?? "unknown", lang, model, startupList, sockets, recentConns, twoStepEnabled: twoStep,
+                    persona: persona, customPersonaPrompt: customPersona,
+                    historicalDecision: historicalDecision, historicalBaseline: historicalBaseline);
             }
 
             DisplayAiReport(report);
             await RefreshAiHistoryAsync();
+            _ = CheckOllamaStatusAsync();
             StatusText.Text = $"Spectra AI Investigation Complete: {report.ProcessName} — {report.FormatVerdictBadge()} (Risk: {report.RiskScore}/100)";
         }
         catch (Exception ex)
@@ -10453,32 +11413,405 @@ public partial class MainWindow : Window
         AiChatScrollViewer?.ScrollToEnd();
     }
 
-    private async void OnAiTestLlmClick(object sender, RoutedEventArgs e)
+    private bool _suppressAiModelComboSelectionChanged;
+
+    private string GetSelectedAiModel()
     {
-        AiTestLlmButton.IsEnabled = false;
-        StatusText.Text = "Testing connection to local Ollama API...";
+        if (AiModelCombo?.SelectedItem is string sel && !string.IsNullOrWhiteSpace(sel))
+            return sel.Trim();
+
+        if (!string.IsNullOrWhiteSpace(AiModelCombo?.Text))
+            return AiModelCombo.Text.Trim();
+
+        return _aiCoordinator.Ollama.DefaultModel;
+    }
+
+    private void PopulateAiModelCombo(string? preferredModel = null, IReadOnlyList<string>? discoveredModels = null)
+    {
+        if (AiModelCombo == null) return;
+
+        _suppressAiModelComboSelectionChanged = true;
         try
         {
-            _aiCoordinator.Ollama.DefaultModel = AiModelText.Text.Trim();
-            bool available = await _aiCoordinator.Ollama.IsAvailableAsync();
-            if (available)
+            var models = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            if (discoveredModels != null)
             {
-                var models = await _aiCoordinator.Ollama.GetAvailableModelsAsync();
-                string modelList = models.Count > 0 ? string.Join(", ", models.Take(3)) : "online";
-                AiOllamaStatusText.Text = $"🟢 Ollama Connected: {modelList}";
-                AiOllamaStatusText.Foreground = (Brush)FindResource("Cyan");
-                StatusText.Text = $"Ollama is online! Found {models.Count} model(s): {modelList}";
+                foreach (var m in discoveredModels)
+                {
+                    if (!string.IsNullOrWhiteSpace(m) && seen.Add(m))
+                        models.Add(m);
+                }
+            }
+
+            foreach (var diskModel in OllamaClient.DiscoverDiskGgufModels())
+            {
+                if (!string.IsNullOrWhiteSpace(diskModel.Name) && seen.Add(diskModel.Name))
+                    models.Add(diskModel.Name);
+            }
+
+            string target = !string.IsNullOrWhiteSpace(preferredModel)
+                ? preferredModel.Trim()
+                : _aiCoordinator.Ollama.DefaultModel;
+
+            if (target.Equals("qwen2.5:7b", StringComparison.OrdinalIgnoreCase) ||
+                target.Equals("None", StringComparison.OrdinalIgnoreCase))
+            {
+                target = models.FirstOrDefault(m => m.Contains("Qwen2.5-14B", StringComparison.OrdinalIgnoreCase))
+                         ?? (models.Count > 0 ? models[0] : null)
+                         ?? "Qwen2.5-14B-Instruct-Q6_K.gguf";
+            }
+
+            if (!string.IsNullOrWhiteSpace(target) && seen.Add(target))
+            {
+                models.Insert(0, target);
+            }
+
+            AiModelCombo.Items.Clear();
+            foreach (var m in models)
+            {
+                AiModelCombo.Items.Add(m);
+            }
+
+            AiModelCombo.SelectedItem = models.FirstOrDefault(m => m.Equals(target, StringComparison.OrdinalIgnoreCase)) ?? target;
+            AiModelCombo.Text = target;
+            _aiCoordinator.Ollama.DefaultModel = target;
+        }
+        finally
+        {
+            _suppressAiModelComboSelectionChanged = false;
+        }
+    }
+
+    private bool _suppressAiSleepComboSelectionChanged;
+
+    private void PopulateAiSleepCombo(int currentMinutes)
+    {
+        if (AiSleepCombo == null) return;
+
+        _suppressAiSleepComboSelectionChanged = true;
+        try
+        {
+            AiSleepCombo.Items.Clear();
+            var options = new (string Label, int Minutes)[]
+            {
+                ("1 min", 1),
+                ("2 min", 2),
+                ("5 min (Default)", 5),
+                ("10 min", 10),
+                ("15 min", 15),
+                ("30 min", 30),
+                ("Always On", 0)
+            };
+
+            ComboBoxItem? selectedItem = null;
+            foreach (var opt in options)
+            {
+                var item = new ComboBoxItem
+                {
+                    Content = opt.Label,
+                    Tag = opt.Minutes
+                };
+                AiSleepCombo.Items.Add(item);
+
+                if (opt.Minutes == currentMinutes || (currentMinutes <= 0 && opt.Minutes == 0))
+                {
+                    selectedItem = item;
+                }
+            }
+
+            AiSleepCombo.SelectedItem = selectedItem ?? (AiSleepCombo.Items.Count > 2 ? AiSleepCombo.Items[2] : null);
+        }
+        finally
+        {
+            _suppressAiSleepComboSelectionChanged = false;
+        }
+    }
+
+    private async void OnAiSleepComboSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded || _suppressAiSleepComboSelectionChanged) return;
+        if (AiSleepCombo.SelectedItem is not ComboBoxItem selectedItem || selectedItem.Tag is not int minutes)
+            return;
+
+        _appSettings.Save(_appSettings.Settings with
+        {
+            SpectraGravitySleepTimeoutMinutes = minutes
+        });
+
+        bool enabled = minutes > 0;
+        await _aiCoordinator.Ollama.ConfigureDynamicVramAsync(enabled, minutes);
+        SyncSentinelFromAppSettings();
+
+        string sleepDesc = minutes > 0 ? $"{minutes} minute(s)" : "Always On (Never Sleep)";
+        StatusText.Text = $"SpectraGravity Dynamic VRAM sleep timeout set to: {sleepDesc}";
+
+        await CheckOllamaStatusAsync();
+    }
+
+    private bool _suppressAiPersonaComboSelectionChanged;
+
+    private void PopulateAiPersonaCombo(string? currentPersona)
+    {
+        if (AiPersonaCombo == null) return;
+
+        _suppressAiPersonaComboSelectionChanged = true;
+        try
+        {
+            AiPersonaCombo.Items.Clear();
+            var options = new (string Label, string Id)[]
+            {
+                ("Balanced Analyst", "Balanced"),
+                ("Zero-Trust Paranoid", "ZeroTrust"),
+                ("Privacy Hunter", "PrivacyHunter"),
+                ("Gamer / Low-Latency", "GamerPerf"),
+                ("Custom Persona...", "Custom")
+            };
+
+            string targetId = string.IsNullOrWhiteSpace(currentPersona) ? "Balanced" : currentPersona.Trim();
+            ComboBoxItem? selected = null;
+            foreach (var opt in options)
+            {
+                var item = new ComboBoxItem
+                {
+                    Content = opt.Label,
+                    Tag = opt.Id
+                };
+                AiPersonaCombo.Items.Add(item);
+                if (opt.Id.Equals(targetId, StringComparison.OrdinalIgnoreCase))
+                {
+                    selected = item;
+                }
+            }
+
+            AiPersonaCombo.SelectedItem = selected ?? AiPersonaCombo.Items[0];
+        }
+        finally
+        {
+            _suppressAiPersonaComboSelectionChanged = false;
+        }
+    }
+
+    private void OnAiPersonaComboSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded || _suppressAiPersonaComboSelectionChanged) return;
+        if (AiPersonaCombo?.SelectedItem is not ComboBoxItem item || item.Tag is not string personaId)
+            return;
+
+        _appSettings.Save(_appSettings.Settings with
+        {
+            AiPromptPersona = personaId
+        });
+
+        StatusText.Text = $"Spectra AI Analyst Persona set to: {item.Content}";
+
+        if (personaId.Equals("Custom", StringComparison.OrdinalIgnoreCase) &&
+            string.IsNullOrWhiteSpace(_appSettings.Settings.AiCustomPersonaPrompt))
+        {
+            OpenCustomPersonaDialog();
+        }
+    }
+
+    private void OnAiCustomPersonaClick(object sender, RoutedEventArgs e)
+    {
+        OpenCustomPersonaDialog();
+    }
+
+    private void OpenCustomPersonaDialog()
+    {
+        var dlg = new Window
+        {
+            Title = "Spectra AI - Custom Analyst Persona Instructions",
+            Width = 520,
+            Height = 290,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = this,
+            Background = new SolidColorBrush(Color.FromRgb(0x0D, 0x11, 0x17)),
+            Foreground = new SolidColorBrush(Color.FromRgb(0xE6, 0xED, 0xF3)),
+            ResizeMode = ResizeMode.NoResize
+        };
+
+        var root = new Grid { Margin = new Thickness(16) };
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var hint = new TextBlock
+        {
+            Text = "Enter custom instructions appended to Spectra AI's system prompt (used in both investigations and interactive chat when 'Custom Persona' is selected):",
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 8),
+            Foreground = (Brush)FindResource("Muted")
+        };
+        Grid.SetRow(hint, 0);
+        root.Children.Add(hint);
+
+        var box = new System.Windows.Controls.TextBox
+        {
+            Text = _appSettings.Settings.AiCustomPersonaPrompt ?? "",
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Background = new SolidColorBrush(Color.FromRgb(0x16, 0x1B, 0x22)),
+            Foreground = new SolidColorBrush(Color.FromRgb(0xE6, 0xED, 0xF3)),
+            BorderBrush = (Brush)FindResource("PanelBorder"),
+            Padding = new Thickness(8),
+            FontFamily = new System.Windows.Media.FontFamily("Consolas"),
+            FontSize = 12
+        };
+        Grid.SetRow(box, 1);
+        root.Children.Add(box);
+
+        var btnBar = new StackPanel
+        {
+            Orientation = System.Windows.Controls.Orientation.Horizontal,
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Right,
+            Margin = new Thickness(0, 12, 0, 0)
+        };
+        var cancelBtn = new System.Windows.Controls.Button { Content = "Cancel", Padding = new Thickness(14, 5, 14, 5), Margin = new Thickness(0, 0, 8, 0) };
+        cancelBtn.Click += (_, _) => dlg.Close();
+        var saveBtn = new System.Windows.Controls.Button
+        {
+            Content = "Save Persona",
+            Padding = new Thickness(14, 5, 14, 5),
+            Foreground = (Brush)FindResource("Cyan"),
+            FontWeight = FontWeights.SemiBold
+        };
+        saveBtn.Click += (_, _) =>
+        {
+            _appSettings.Save(_appSettings.Settings with
+            {
+                AiPromptPersona = "Custom",
+                AiCustomPersonaPrompt = box.Text.Trim()
+            });
+            PopulateAiPersonaCombo("Custom");
+            StatusText.Text = "Saved custom Spectra AI persona instructions.";
+            dlg.Close();
+        };
+        btnBar.Children.Add(cancelBtn);
+        btnBar.Children.Add(saveBtn);
+        Grid.SetRow(btnBar, 2);
+        root.Children.Add(btnBar);
+
+        dlg.Content = root;
+        dlg.ShowDialog();
+    }
+
+    private async void OnAiModelComboSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded || _suppressAiModelComboSelectionChanged) return;
+        if (AiModelCombo.SelectedItem is not string selectedModel || string.IsNullOrWhiteSpace(selectedModel))
+            return;
+
+        string trimmed = selectedModel.Trim();
+        _aiCoordinator.Ollama.DefaultModel = trimmed;
+        _appSettings.Save(_appSettings.Settings with
+        {
+            OllamaEndpoint = _aiCoordinator.Ollama.EndpointUrl,
+            OllamaModel = trimmed
+        });
+
+        try
+        {
+            var status = await _aiCoordinator.Ollama.GetStatusAsync();
+            if (status.IsOnline)
+            {
+                bool alreadyActive = (status.IsLoaded && status.ModelName.Equals(trimmed, StringComparison.OrdinalIgnoreCase)) ||
+                                     (status.IsStandby && status.StandbyModel.Equals(trimmed, StringComparison.OrdinalIgnoreCase));
+                if (!alreadyActive)
+                {
+                    AiOllamaStatusText.Text = $"⏳ SpectraGravity AI Core: Loading {trimmed} into GPU VRAM...";
+                    AiOllamaStatusText.Foreground = (Brush)FindResource("Amber");
+                    StatusText.Text = $"Loading GGUF model '{trimmed}' in SpectraGravity AI Core (llama.dll)...";
+
+                    bool loaded = await _aiCoordinator.Ollama.LoadModelAsync(trimmed, 99, 8192);
+                    await CheckOllamaStatusAsync();
+                    if (loaded)
+                    {
+                        StatusText.Text = $"SpectraGravity AI Core loaded '{trimmed}' into GPU VRAM!";
+                    }
+                }
+            }
+        }
+        catch { }
+    }
+
+    private async void OnAiLaunchSpectraGravityClick(object sender, RoutedEventArgs e)
+    {
+        if (AiLaunchSpectraGravityButton != null)
+            AiLaunchSpectraGravityButton.IsEnabled = false;
+
+        try
+        {
+            if (OllamaClient.TryLaunchSpectraGravityApp(out string msg))
+            {
+                AiOllamaStatusText.Text = "🚀 Starting SpectraGravity AI Core (llama.dll)...";
+                AiOllamaStatusText.Foreground = (Brush)FindResource("Amber");
+                StatusText.Text = $"Launched SpectraGravity AI Core ({msg}). Waiting for local API on 127.0.0.1:8080...";
+
+                for (int i = 0; i < 12; i++)
+                {
+                    await Task.Delay(1000);
+                    var status = await _aiCoordinator.Ollama.GetStatusAsync();
+                    if (status.IsOnline)
+                    {
+                        await CheckOllamaStatusAsync();
+                        StatusText.Text = "SpectraGravity AI Core is online and ready!";
+                        return;
+                    }
+                }
+
+                await CheckOllamaStatusAsync();
             }
             else
             {
-                AiOllamaStatusText.Text = "⚪ Offline Deterministic Engine (Ollama Offline)";
-                AiOllamaStatusText.Foreground = (Brush)FindResource("Muted");
-                StatusText.Text = "Ollama is not running on 127.0.0.1:11434. Spectra AI will use the Deterministic Offline Engine.";
+                Info($"Could not launch SpectraGravity automatically:\n{msg}");
+            }
+        }
+        finally
+        {
+            if (AiLaunchSpectraGravityButton != null)
+                AiLaunchSpectraGravityButton.IsEnabled = true;
+        }
+    }
+
+    private async void OnAiTestLlmClick(object sender, RoutedEventArgs e)
+    {
+        AiTestLlmButton.IsEnabled = false;
+        StatusText.Text = "Syncing with SpectraGravity AI Core (http://127.0.0.1:8080/api/spectra/status)...";
+        try
+        {
+            string selectedModel = GetSelectedAiModel();
+            _aiCoordinator.Ollama.DefaultModel = selectedModel;
+
+            var status = await _aiCoordinator.Ollama.GetStatusAsync();
+            var models = await _aiCoordinator.Ollama.GetAvailableModelsAsync();
+
+            if (status.IsOnline)
+            {
+                string activeModel = status.IsLoaded && !string.IsNullOrWhiteSpace(status.ModelName) && !status.ModelName.Equals("None", StringComparison.OrdinalIgnoreCase)
+                    ? status.ModelName
+                    : (status.IsStandby && !string.IsNullOrWhiteSpace(status.StandbyModel) && !status.StandbyModel.Equals("None", StringComparison.OrdinalIgnoreCase)
+                        ? status.StandbyModel
+                        : selectedModel);
+
+                PopulateAiModelCombo(activeModel, models);
+                ApplySpectraGravityStatusBanner(status);
+
+                string modelSummary = models.Count > 0 ? string.Join(", ", models.Take(3)) : activeModel;
+                StatusText.Text = $"SpectraGravity AI Core is online! Found {models.Count} GGUF model(s): {modelSummary}";
+            }
+            else
+            {
+                PopulateAiModelCombo(selectedModel, models);
+                ApplySpectraGravityStatusBanner(status);
+                StatusText.Text = "SpectraGravity AI Core is not running on 127.0.0.1:8080. Click '🚀 Launch SpectraGravity' or use the Deterministic Offline Engine.";
             }
         }
         catch (Exception ex)
         {
-            Error("Error connecting to Ollama", ex);
+            Error("Error connecting to SpectraGravity AI Core", ex);
         }
         finally
         {
@@ -10486,23 +11819,73 @@ public partial class MainWindow : Window
         }
     }
 
+    private void ApplySpectraGravityStatusBanner(SpectraGravityStatus status)
+    {
+        if (status.IsOnline)
+        {
+            if (AiLaunchSpectraGravityButton != null)
+                AiLaunchSpectraGravityButton.Visibility = Visibility.Collapsed;
+
+            if (status.IsLoaded)
+            {
+                string layersInfo = !string.IsNullOrWhiteSpace(status.OffloadedLayers)
+                    ? status.OffloadedLayers
+                    : $"{status.GpuLayers} GPU Layers";
+                string vramTag = status.DynamicVram && status.IdleTimeoutMinutes > 0
+                    ? $" • Dynamic VRAM {status.IdleTimeoutMinutes}m"
+                    : " • Always On";
+                AiOllamaStatusText.Text = $"🟢 SpectraGravity AI Core: {status.ModelName} ({layersInfo}{vramTag})";
+                AiOllamaStatusText.Foreground = (Brush)FindResource("Cyan");
+            }
+            else if (status.IsStandby)
+            {
+                AiOllamaStatusText.Text = $"🌙 SpectraGravity AI Core: Standby ({status.StandbyModel} — Auto-Wake Ready)";
+                AiOllamaStatusText.Foreground = (Brush)FindResource("Amber");
+            }
+            else
+            {
+                AiOllamaStatusText.Text = $"🟡 SpectraGravity AI Core Online (Ready to Load {_aiCoordinator.Ollama.DefaultModel})";
+                AiOllamaStatusText.Foreground = (Brush)FindResource("Cyan");
+            }
+        }
+        else
+        {
+            AiOllamaStatusText.Text = LocalizationManager.T("AiOllamaOffline");
+            AiOllamaStatusText.Foreground = (Brush)FindResource("Muted");
+            if (AiLaunchSpectraGravityButton != null)
+            {
+                AiLaunchSpectraGravityButton.Visibility = OllamaClient.FindSpectraGravityExecutablePath() != null
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+            }
+        }
+    }
+
     private async Task CheckOllamaStatusAsync()
     {
         try
         {
-            bool ready = await _aiCoordinator.Ollama.IsAvailableAsync();
+            var status = await _aiCoordinator.Ollama.GetStatusAsync();
+            var models = await _aiCoordinator.Ollama.GetAvailableModelsAsync();
             Dispatcher.Invoke(() =>
             {
-                if (ready)
-                {
-                    AiOllamaStatusText.Text = $"🟢 Ollama Connected ({_aiCoordinator.Ollama.DefaultModel})";
-                    AiOllamaStatusText.Foreground = (Brush)FindResource("Cyan");
-                }
-                else
-                {
-                    AiOllamaStatusText.Text = "⚪ Offline Deterministic Engine (Ollama Offline)";
-                    AiOllamaStatusText.Foreground = (Brush)FindResource("Muted");
-                }
+                string savedModel = _appSettings.Settings.OllamaModel?.Trim() ?? "";
+                bool hasExplicitSavedModel =
+                    !string.IsNullOrWhiteSpace(savedModel) &&
+                    !savedModel.Equals("qwen2.5:7b", StringComparison.OrdinalIgnoreCase) &&
+                    !savedModel.Equals("None", StringComparison.OrdinalIgnoreCase);
+
+                // Never let a currently-loaded Gatekeeper (1B) model overwrite the user's saved Specialist model
+                string preferred = hasExplicitSavedModel
+                    ? savedModel
+                    : (status.IsLoaded && !string.IsNullOrWhiteSpace(status.ModelName) && !status.ModelName.Equals("None", StringComparison.OrdinalIgnoreCase)
+                        ? status.ModelName
+                        : (status.IsStandby && !string.IsNullOrWhiteSpace(status.StandbyModel) && !status.StandbyModel.Equals("None", StringComparison.OrdinalIgnoreCase)
+                            ? status.StandbyModel
+                            : GetSelectedAiModel()));
+
+                PopulateAiModelCombo(preferred, models);
+                ApplySpectraGravityStatusBanner(status);
             });
         }
         catch { }
@@ -10512,7 +11895,236 @@ public partial class MainWindow : Window
     {
         if (!IsLoaded) return;
         bool enabled = AiAutoInvestigateCheck.IsChecked == true;
+        if (enabled == _appSettings.Settings.AiAutoInvestigateUnverified) return;
         _appSettings.Save(_appSettings.Settings with { AiAutoInvestigateUnverified = enabled });
+    }
+
+    private bool _suppressAiTwoStepChanged;
+
+    private async void OnAiTwoStepChanged(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded || _suppressAiTwoStepChanged) return;
+        bool willBeEnabled = AiTwoStepCheck.IsChecked == true;
+
+        // Avoid re-opening the setup dialog if the checkbox already matches persisted state
+        if (willBeEnabled == _appSettings.Settings.TwoStepSentinelEnabled) return;
+
+        if (willBeEnabled)
+        {
+            bool confirmed = await PromptTwoStepSetupDialogAsync();
+            if (!confirmed)
+            {
+                _suppressAiTwoStepChanged = true;
+                try
+                {
+                    AiTwoStepCheck.IsChecked = false;
+                }
+                finally
+                {
+                    _suppressAiTwoStepChanged = false;
+                }
+                return;
+            }
+        }
+        else
+        {
+            _appSettings.Save(_appSettings.Settings with { TwoStepSentinelEnabled = false });
+            StatusText.Text = "Direct Specialist Mode active: Standard neural investigation enabled.";
+        }
+    }
+
+    private async void OnAiTwoStepConfigClick(object sender, RoutedEventArgs e)
+    {
+        await PromptTwoStepSetupDialogAsync();
+    }
+
+    private async Task<bool> PromptTwoStepSetupDialogAsync()
+    {
+        try
+        {
+            IReadOnlyList<string> models;
+            try
+            {
+                var fetchTask = _aiCoordinator.Ollama.GetAvailableModelsAsync();
+                var completed = await Task.WhenAny(fetchTask, Task.Delay(1500));
+                models = completed == fetchTask ? await fetchTask : Array.Empty<string>();
+            }
+            catch
+            {
+                models = Array.Empty<string>();
+            }
+
+            var dlg = new TwoStepSentinelSetupWindow(_appSettings.Settings, models)
+            {
+                Owner = this
+            };
+
+            bool? result = dlg.ShowDialog();
+            if (result == true && dlg.Confirmed)
+            {
+                _appSettings.Save(_appSettings.Settings with
+                {
+                    TwoStepSentinelEnabled = true,
+                    GatekeeperModel = dlg.SelectedGatekeeperModel,
+                    OllamaModel = dlg.SelectedSpecialistModel,
+                    SpectraGravitySleepTimeoutMinutes = dlg.SelectedSleepTimeoutMinutes
+                });
+
+                _suppressAiTwoStepChanged = true;
+                try
+                {
+                    AiTwoStepCheck.IsChecked = true;
+                }
+                finally
+                {
+                    _suppressAiTwoStepChanged = false;
+                }
+
+                PopulateAiModelCombo(dlg.SelectedSpecialistModel);
+                PopulateAiSleepCombo(dlg.SelectedSleepTimeoutMinutes);
+
+                _ = _aiCoordinator.Ollama.ConfigureDynamicVramAsync(
+                    dlg.SelectedSleepTimeoutMinutes > 0, dlg.SelectedSleepTimeoutMinutes);
+                SyncSentinelFromAppSettings();
+
+                StatusText.Text = $"🛡️ 2-Step Sentinel Mode active: Gatekeeper [{dlg.SelectedGatekeeperModel}] + Specialist [{dlg.SelectedSpecialistModel}]";
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            Error("Failed to open 2-Step Sentinel setup dialog", ex);
+        }
+        return false;
+    }
+
+    private void OnWindowPreviewKeyPassThrough(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (key == Key.Insert && (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) == ModifierKeys.None)
+        {
+            e.Handled = false;
+        }
+    }
+
+    private async void OnAiExportReportClick(object sender, RoutedEventArgs e)
+    {
+        if (_currentAiReport == null)
+        {
+            Info("Please select or run an investigation first before exporting a report.");
+            return;
+        }
+
+        try
+        {
+            string safeName = string.Join("_", _currentAiReport.ProcessName.Split(System.IO.Path.GetInvalidFileNameChars()));
+            if (string.IsNullOrWhiteSpace(safeName)) safeName = "Process";
+
+            var sfd = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "Export Spectra AI Forensic Audit Report",
+                FileName = $"Spectra-Report-{safeName}-{DateTime.Now:yyyyMMdd-HHmm}.html",
+                Filter = "HTML Document (*.html)|*.html|All Files (*.*)|*.*",
+                DefaultExt = ".html"
+            };
+
+            if (sfd.ShowDialog(this) == true)
+            {
+                await InvestigationReportExporter.ExportToFileAsync(_currentAiReport, sfd.FileName);
+                StatusText.Text = $"Forensic report exported successfully to: {sfd.FileName}";
+
+                var answer = MessageBox.Show(this,
+                    $"Report successfully generated!\n\nWould you like to open it in your browser now?\n\nFile: {sfd.FileName}",
+                    "Forensic Report Exported",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Information);
+
+                if (answer == MessageBoxResult.Yes)
+                {
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = sfd.FileName,
+                        UseShellExecute = true
+                    });
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Error("Failed to export forensic audit report", ex);
+        }
+    }
+
+    private async void OnAiExportSystemAuditClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var sfd = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "Export Full System Security Audit Report",
+                FileName = $"Spectra-System-Audit-{Environment.MachineName}-{DateTime.Now:yyyyMMdd-HHmm}.html",
+                Filter = "HTML Document (*.html)|*.html|All Files (*.*)|*.*",
+                DefaultExt = ".html"
+            };
+
+            if (sfd.ShowDialog(this) != true) return;
+
+            var dnsStats = _sink.Activity.Snapshot();
+            var quarantined = _quarantineVault.GetAll()
+                .Where(q => !q.IsRestored)
+                .OrderByDescending(q => q.QuarantinedAtUtc)
+                .Select(q => $"{q.ProgramName} - {q.ExecutablePath} ({q.SummaryDisplay})")
+                .ToList();
+
+            var blockedStartup = StartupItems.Count > 0
+                ? StartupItems.Where(s => s.IsDisabled)
+                    .Select(s => $"{s.Name} ({s.Location}) - {s.ExecutablePath}")
+                    .ToList()
+                : StartupManager.GetAllEntries()
+                    .Where(st => !st.IsEnabled)
+                    .Select(st => $"{st.Name} ({st.LocationDisplay}) - {st.ExecutablePath}")
+                    .ToList();
+
+            var snapshot = new SystemAuditSnapshot
+            {
+                GeneratedAt = DateTimeOffset.Now,
+                MachineName = Environment.MachineName,
+                OperatingMode = AskMode.IsChecked == true ? "AskMode (Interactive Approval)" : "WatchOnly (Monitor)",
+                StrictModeEnabled = StrictActive,
+                DnsSinkholeRunning = _sink.IsRunning,
+                DnsQueriesLogged = dnsStats.Total,
+                DnsQueriesBlocked = dnsStats.Blocked,
+                TotalProgramsTracked = Programs.Count,
+                BlockedProgramsCount = Programs.Count(p => p.Rule?.Action == RuleAction.Block),
+                CustomFirewallRulesCount = RuleRows.Count,
+                RecentWfpBlocksCount = Blocks.Count,
+                QuarantinedItems = quarantined,
+                BlockedStartupItems = blockedStartup,
+                RecentAiReports = AiHistory.Select(h => h.Report).Take(25).ToList()
+            };
+
+            await SystemAuditReportExporter.ExportToFileAsync(snapshot, sfd.FileName);
+            StatusText.Text = $"System Security Audit HTML exported to: {sfd.FileName}";
+
+            var answer = MessageBox.Show(this,
+                $"System Security Audit successfully generated!\n\nWould you like to open it in your browser now?\n\nFile: {sfd.FileName}",
+                "System Audit Exported",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Information);
+
+            if (answer == MessageBoxResult.Yes)
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = sfd.FileName,
+                    UseShellExecute = true
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            Error("Failed to export system security audit report", ex);
+        }
     }
 
     private async void OnAiAllowProgramClick(object sender, RoutedEventArgs e)
@@ -10775,7 +12387,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            bool ready = await _aiCoordinator.Ollama.IsAvailableAsync();
+            bool ready = IsMinimalAiModelLoadingAllowed && await _aiCoordinator.Ollama.IsAvailableAsync();
             if (ready)
             {
                 string systemPrompt = BuildAiSystemPrompt();
@@ -10784,17 +12396,26 @@ public partial class MainWindow : Window
                     .Select(m => (m.IsUser ? "user" : "assistant", m.MessageText))
                     .ToList();
 
-                string? modelOverride = AiModelText?.Text?.Trim();
-                string? llmAnswer = await _aiCoordinator.Ollama.AskQuestionAsync(systemPrompt, history, modelOverride);
-                if (!string.IsNullOrWhiteSpace(llmAnswer))
+                string? modelOverride = GetSelectedAiModel();
+                if (IsMinimalSmall1BOnly && !SentinelAiRouter.IsFastSmallModelName(modelOverride))
                 {
-                    return llmAnswer.Trim();
+                    modelOverride = ResolveSmallModelForMinimalMode();
+                }
+
+                if (!IsMinimalSmall1BOnly || SentinelAiRouter.IsFastSmallModelName(modelOverride))
+                {
+                    string? llmAnswer = await _aiCoordinator.Ollama.AskQuestionAsync(systemPrompt, history, modelOverride);
+                    _ = CheckOllamaStatusAsync();
+                    if (!string.IsNullOrWhiteSpace(llmAnswer))
+                    {
+                        return llmAnswer.Trim();
+                    }
                 }
             }
         }
         catch (Exception ex)
         {
-            RotatingFileLogger.LogWarn($"Ollama chat failed: {ex.Message}");
+            RotatingFileLogger.LogWarn($"SpectraGravity AI Core chat failed: {ex.Message}");
         }
 
         return GenerateDeterministicSecurityAnswer(question);
@@ -10806,6 +12427,17 @@ public partial class MainWindow : Window
         sb.AppendLine("You are Spectra AI, an elite cybersecurity and network traffic analysis assistant integrated into SpectraNetworkManager.");
         sb.AppendLine("Provide clear, authoritative, concise, and actionable advice to the user about Windows network security, firewall rules, and process behavior.");
         sb.AppendLine("Format your response cleanly in readable text or markdown.");
+
+        string personaDirective = PromptSanitizer.GetPersonaDirective(
+            _appSettings.Settings.AiPromptPersona,
+            _appSettings.Settings.AiCustomPersonaPrompt,
+            LocalizationManager.IsDutch);
+        if (!string.IsNullOrWhiteSpace(personaDirective))
+        {
+            sb.AppendLine();
+            sb.AppendLine("ACTIVE ANALYST PERSONA DIRECTIVE:");
+            sb.AppendLine(personaDirective);
+        }
 
         if (_currentAiReport != null)
         {
@@ -10953,48 +12585,65 @@ public partial class MainWindow : Window
         }
 
         // Prioritize by active tab or triggering source grid so other tabs take precedence over ConnectionsGrid
-        if ((sourceGrid == ProgramsGrid || ProgramsTab.IsChecked == true) && ProgramsGrid.SelectedItem is ProgramRow progRow)
+        bool programsActiveOpen = ProgramsTab.IsChecked == true && ProgramsSubTabActive?.IsChecked == true;
+        bool programsStartupOpen = ProgramsTab.IsChecked == true && ProgramsSubTabStartup?.IsChecked == true;
+        if ((sourceGrid == ProgramsGrid || programsActiveOpen) && ProgramsGrid.SelectedItem is ProgramRow progRow)
         {
             targetPath = progRow.Path;
             targetName = progRow.Name;
         }
-        else if ((sourceGrid == StartupGrid || StartupTab.IsChecked == true) && StartupGrid.SelectedItem is StartupRow startRow)
+        else if ((sourceGrid == StartupGrid || programsStartupOpen) && StartupGrid.SelectedItem is StartupRow startRow)
         {
             targetPath = startRow.ExecutablePath;
             targetName = startRow.Name;
         }
-        else if ((sourceGrid == RulesGrid || RulesTab.IsChecked == true) && RulesGrid.SelectedItem is RuleRow ruleRow)
+        else if ((sourceGrid == RulesGrid || IsRulesListViewActive) && RulesGrid.SelectedItem is RuleRow ruleRow)
         {
             targetPath = ruleRow.Path;
             targetName = ruleRow.Name;
         }
-        else if ((sourceGrid == QuarantineGrid || QuarantineTab.IsChecked == true) && QuarantineGrid.SelectedItem is QuarantineSnapshot qSnap)
+        else if ((sourceGrid == QuarantineGrid || IsQuarantineViewActive) && QuarantineGrid.SelectedItem is QuarantineSnapshot qSnap)
         {
             targetPath = qSnap.ExecutablePath;
             targetName = qSnap.ProgramName;
         }
-        else if ((sourceGrid == PacketsGrid || PacketsTab.IsChecked == true) && PacketsGrid.SelectedItem is PacketRow pktRow)
+        else if ((sourceGrid == PacketsGrid || IsPacketsViewActive) && PacketsGrid.SelectedItem is PacketRow pktRow)
         {
             targetPid = pktRow.Packet.ProcessId ?? 0;
             targetName = pktRow.Packet.ProcessName ?? pktRow.ProcessDisplay;
             if (string.IsNullOrWhiteSpace(targetName) || targetName == "-")
                 targetName = pktRow.HostOrSni ?? pktRow.Info;
         }
-        else if ((sourceGrid == TopTalkersGrid || TrafficTab.IsChecked == true) && TopTalkersGrid.SelectedItem is TopTalkerViewModel talkerRow)
+        else if ((sourceGrid == TopTalkersGrid || IsTrafficViewActive) && TopTalkersGrid.SelectedItem is TopTalkerViewModel talkerRow)
         {
             targetPath = talkerRow.Program;
             targetName = talkerRow.ProgramName;
         }
-        else if ((sourceGrid == ConnectionHistoryGrid || TrafficTab.IsChecked == true) && ConnectionHistoryGrid.SelectedItem is ConnectionHistoryViewModel histRow)
+        else if ((sourceGrid == ConnectionHistoryGrid || IsTrafficViewActive) && ConnectionHistoryGrid.SelectedItem is ConnectionHistoryViewModel histRow)
         {
             targetPath = histRow.Program;
             targetName = histRow.ProgramName;
         }
-        else if ((sourceGrid == BlocksGrid || BlocksTab.IsChecked == true) && BlocksGrid.SelectedItem is BlockRow blockRow)
+        else if ((sourceGrid == BlocksGrid || IsBlocksViewActive) && BlocksGrid.SelectedItem is BlockRow blockRow)
         {
             targetPid = blockRow.Pid;
             targetPath = blockRow.Application;
             targetName = System.IO.Path.GetFileName(blockRow.Application);
+        }
+        else if ((sourceGrid == SysMonCpuGrid || SysMonTab.IsChecked == true) && SysMonCpuGrid.SelectedItem is ProcessCpuItem cpuItem)
+        {
+            targetPid = cpuItem.ProcessId;
+            targetName = cpuItem.ProcessName;
+        }
+        else if ((sourceGrid == SysMonVramGrid || SysMonTab.IsChecked == true) && SysMonVramGrid.SelectedItem is SysMonTreeRowItem vramItem)
+        {
+            targetPid = vramItem.ProcessId;
+            targetName = vramItem.ProcessName;
+        }
+        else if ((sourceGrid == SysMonRamGrid || SysMonTab.IsChecked == true) && SysMonRamGrid.SelectedItem is SysMonTreeRowItem ramItem)
+        {
+            targetPid = ramItem.ProcessId;
+            targetName = ramItem.ProcessName;
         }
         else if (ConnectionsGrid.SelectedItem is ConnectionRow connRow)
         {
@@ -11025,6 +12674,11 @@ public partial class MainWindow : Window
             }
         }
 
+        LaunchAiInvestigation(targetPid, targetPath, targetName);
+    }
+
+    private void LaunchAiInvestigation(int targetPid, string? targetPath, string targetName)
+    {
         _aiSelectedPid = targetPid;
         _aiSelectedPath = targetPath;
 
@@ -11072,10 +12726,1395 @@ public partial class MainWindow : Window
 
         _aiSelectedPid = targetPid;
         _aiSelectedPath = targetPath;
+        _aiSelectedName = targetName;
         AiTargetDisplay.Text = targetPid > 0 ? $"PID {targetPid}: {targetName} ({targetPath})" : (targetPath ?? targetName);
         AiTargetTitle.Text = !string.IsNullOrWhiteSpace(targetName) ? targetName : System.IO.Path.GetFileName(targetPath ?? "");
 
         OnRunAiInvestigationClick(this, new RoutedEventArgs());
+    }
+
+    // =========================================================================
+    //  SysMon (System Monitor & Memory Optimizer) Implementation
+    // =========================================================================
+
+    private int _inspectedPid;
+    private string _inspectedProcessName = string.Empty;
+    private string _inspectedExecutablePath = string.Empty;
+    private bool _suppressSysMonSelection;
+    private bool _isInitializingSysMonInterval;
+    private MemoryMetrics? _lastMemoryMetrics;
+    private VramMetrics? _lastVramMetrics;
+    private long _inspectorRequestVersion;
+    private readonly HashSet<string> _expandedGpuGroups = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _expandedRamGroups = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ObservableCollection<ProcessCpuItem> _sysMonCpuRows = new();
+    private readonly ObservableCollection<SysMonTreeRowItem> _sysMonVramRows = new();
+    private readonly ObservableCollection<SysMonTreeRowItem> _sysMonRamRows = new();
+
+    private void LoadSysMonTweaksUi()
+    {
+        if (_isSysMonTweaksLoading) return;
+        _isSysMonTweaksLoading = true;
+        try
+        {
+            var tweaks = _sysMonProvider.GetMemoryTweaks();
+            TweakAlwaysUnloadDllCheck.IsChecked = tweaks.AlwaysUnloadDll;
+            TweakDisablePagingExecCheck.IsChecked = tweaks.DisablePagingExecutive;
+            TweakLargeSystemCacheCheck.IsChecked = tweaks.LargeSystemCache;
+            TweakClearPageFileCheck.IsChecked = tweaks.ClearPageFileAtShutdown;
+        }
+        catch { }
+        finally
+        {
+            _isSysMonTweaksLoading = false;
+        }
+    }
+
+    private async Task UpdateSysMonTelemetryAsync()
+    {
+        if (_isSysMonUpdating || _isSysMonPaused || !IsMinimalSysMonActive || SysMonTab.IsChecked != true) return;
+        _isSysMonUpdating = true;
+
+        try
+        {
+            var (cpu, mem, vram) = await Task.Run(() =>
+            {
+                var c = _sysMonProvider.GetCpuMetrics();
+                var m = _sysMonProvider.GetMemoryMetrics();
+                var v = _sysMonProvider.GetVramMetrics();
+                return (c, m, v);
+            });
+
+            // Update CPU UI
+            CpuModelText.Text = cpu.ProcessorName;
+            CpuArchBadge.Text = cpu.Architecture;
+            CpuCoresBadge.Text = $"Cores: {cpu.PhysicalCores}C / {cpu.LogicalCores}L";
+            CpuUsageText.Text = $"{cpu.TotalCpuPercent:F1} %";
+            CpuProgressBar.Value = Math.Clamp(cpu.TotalCpuPercent, 0, 100);
+
+            // Dynamic color for CPU progress bar
+            if (cpu.TotalCpuPercent < 50)
+                CpuProgressBar.Foreground = (Brush)FindResource("Green");
+            else if (cpu.TotalCpuPercent < 80)
+                CpuProgressBar.Foreground = (Brush)FindResource("Amber");
+            else
+                CpuProgressBar.Foreground = (Brush)FindResource("Red");
+
+            CpuProcessCountText.Text = cpu.ProcessCount.ToString();
+            CpuThreadCountText.Text = cpu.ThreadCount.ToString("N0");
+            CpuHandleCountText.Text = cpu.HandleCount.ToString("N0");
+
+            if (CpuAccountingText != null)
+            {
+                double shownCpu = cpu.VisibleTopCpuSumPercent;
+                double allProcsCpu = Math.Max(shownCpu, cpu.AllProcessesCpuSumPercent);
+                double otherProcsCpu = Math.Max(0.0, allProcsCpu - shownCpu);
+                double sysIntCpu = Math.Max(0.0, cpu.TotalCpuPercent - allProcsCpu);
+                CpuAccountingText.Text = cpu.VisibleProcessCount > 0
+                    ? $"Top {cpu.VisibleProcessCount} of {cpu.ProcessCount} procs: {shownCpu:F1}%  •  Other procs: {otherProcsCpu:F1}%  •  System/Interrupts: {sysIntCpu:F1}% (= {cpu.TotalCpuPercent:F1}%)"
+                    : "Sampling kernel process counters...";
+            }
+
+            _suppressSysMonSelection = true;
+            try
+            {
+                int prevCpuPid = (SysMonCpuGrid.SelectedItem as ProcessCpuItem)?.ProcessId ?? 0;
+                SyncSysMonRows(_sysMonCpuRows, cpu.TopProcesses);
+                if (prevCpuPid > 0)
+                {
+                    SysMonCpuGrid.SelectedItem = _sysMonCpuRows.FirstOrDefault(p => p.ProcessId == prevCpuPid);
+                }
+            }
+            finally
+            {
+                _suppressSysMonSelection = false;
+            }
+
+            // Update System Physical RAM UI
+            _lastMemoryMetrics = mem;
+            double usedRamGb = mem.UsedPhysicalBytes / (1024.0 * 1024.0 * 1024.0);
+            double totalRamGb = mem.TotalPhysicalBytes / (1024.0 * 1024.0 * 1024.0);
+            double standbyGb = mem.StandbyCacheBytes / (1024.0 * 1024.0 * 1024.0);
+            double freeRamGb = mem.AvailablePhysicalBytes / (1024.0 * 1024.0 * 1024.0);
+            double commitGb = mem.CommittedBytes / (1024.0 * 1024.0 * 1024.0);
+            double commitLimitGb = mem.TotalCommitLimitBytes / (1024.0 * 1024.0 * 1024.0);
+            double pagedPoolMb = mem.PagedPoolBytes / (1024.0 * 1024.0);
+            double nonPagedPoolMb = mem.NonPagedPoolBytes / (1024.0 * 1024.0);
+
+            RamSummaryText.Text = $"{usedRamGb:F1} / {totalRamGb:F1} GB ({mem.PhysicalUsedPercent:F0}%)";
+            RamProgressBar.Value = Math.Clamp(mem.PhysicalUsedPercent, 0, 100);
+            RamInUseBadge.Text = $"In-Use: {usedRamGb:F1} GB";
+            RamStandbyBadge.Text = $"Standby Cache: {standbyGb:F1} GB";
+            RamFreeBadge.Text = $"Free RAM: {freeRamGb:F1} GB";
+            RamCommitBadge.Text = $"Commit: {commitGb:F1} / {commitLimitGb:F1} GB";
+            RamPoolBadge.Text = $"Pools: P {pagedPoolMb:F0} MB / NP {nonPagedPoolMb:F0} MB";
+
+            double procSumGb = mem.TotalProcessWorkingSetBytes / (1024.0 * 1024.0 * 1024.0);
+            double kernelPoolsGb = (mem.PagedPoolBytes + mem.NonPagedPoolBytes) / (1024.0 * 1024.0 * 1024.0);
+            int ramAppCount = mem.TopRamProcesses
+                .Select(p => p.ProcessName)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Count();
+
+            RamAccountingText.Text =
+                $"All {ramAppCount} apps ({mem.TopRamProcesses.Count} PIDs): {procSumGb:F1} GB Working Set  •  Kernel Pools: {kernelPoolsGb:F2} GB  •  Total In-Use: {usedRamGb:F1} GB (incl. drivers & compressed pages).";
+
+            RebuildSysMonTreeGrid(
+                SysMonRamGrid,
+                _sysMonRamRows,
+                SysMonTreeBuilder.BuildRamTreeRows(mem.TopRamProcesses, _expandedRamGroups),
+                SysMonRamExpandAllBtn,
+                preserveSelection: true);
+
+            // Update GPU VRAM UI
+            GpuNameText.Text = vram.GpuName;
+            double usedVramGb = vram.DedicatedUsedBytes / (1024.0 * 1024.0 * 1024.0);
+            double totalVramGb = vram.DedicatedVideoMemoryBytes / (1024.0 * 1024.0 * 1024.0);
+            double freeVramGb = vram.DedicatedFreeBytes / (1024.0 * 1024.0 * 1024.0);
+            double sharedUsedGb = vram.SharedUsedBytes / (1024.0 * 1024.0 * 1024.0);
+            double sharedTotalGb = vram.SharedSystemMemoryBytes / (1024.0 * 1024.0 * 1024.0);
+
+            // Live GPU Temperature Badge
+            if (vram.TemperatureCelsius.HasValue)
+            {
+                GpuTempBorder.Visibility = Visibility.Visible;
+                GpuTempBadge.Text = $"🌡️ {vram.TemperatureCelsius.Value}°C";
+                if (vram.TemperatureCelsius.Value < 60)
+                    GpuTempBadge.Foreground = (Brush)FindResource("Green");
+                else if (vram.TemperatureCelsius.Value < 80)
+                    GpuTempBadge.Foreground = (Brush)FindResource("Amber");
+                else
+                    GpuTempBadge.Foreground = (Brush)FindResource("Red");
+            }
+            else
+            {
+                GpuTempBorder.Visibility = Visibility.Collapsed;
+            }
+
+            // Live GPU Utilization Badge
+            if (vram.GpuUtilizationPercent.HasValue)
+            {
+                GpuLoadBorder.Visibility = Visibility.Visible;
+                GpuLoadBadge.Text = $"Load: {vram.GpuUtilizationPercent.Value}%";
+            }
+            else
+            {
+                GpuLoadBorder.Visibility = Visibility.Collapsed;
+            }
+
+            if (totalVramGb > 0)
+            {
+                VramSummaryText.Text = $"{usedVramGb:F1} / {totalVramGb:F1} GB ({vram.DedicatedUsedPercent:F0}%)";
+                VramProgressBar.Value = Math.Clamp(vram.DedicatedUsedPercent, 0, 100);
+                VramDedicatedText.Text = $"Dedicated: {usedVramGb:F2} GB Used | {freeVramGb:F2} GB Free";
+                VramSharedText.Text = $"Shared VRAM: {sharedUsedGb:F2} / {sharedTotalGb:F1} GB Used";
+            }
+            else
+            {
+                VramSummaryText.Text = "Integrated / Shared VRAM";
+                VramProgressBar.Value = 0;
+                VramDedicatedText.Text = "DirectX Hardware Query Active";
+                VramSharedText.Text = $"Shared VRAM: {sharedUsedGb:F2} GB Used";
+            }
+
+            _lastVramMetrics = vram;
+            if (GpuAccountingText != null)
+            {
+                int appCount = vram.TopVramProcesses
+                    .Select(p => p.ProcessName)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Count();
+                double trackedDedResMb = vram.TopVramProcesses.Sum(p => p.VramDedicatedMb);
+                double trackedDedCommitMb = vram.TopVramProcesses.Sum(p => p.VramDedicatedCommitMb);
+                double trackedSharedMb = vram.TopVramProcesses.Sum(p => p.VramSharedMb);
+                GpuAccountingText.Text = vram.TopVramProcesses.Count > 0
+                    ? $"All {appCount} GPU apps ({vram.TopVramProcesses.Count} PIDs)  •  Tracked VRAM: {SysMonFormatting.FormatMemoryMb(trackedDedResMb)} Res / {SysMonFormatting.FormatMemoryMb(trackedDedCommitMb)} Commit + {SysMonFormatting.FormatMemoryMb(trackedSharedMb)} Shared  •  System GPU: {usedVramGb:F2} GB"
+                    : "No active user-mode GPU processes detected.";
+            }
+
+            RebuildSysMonTreeGrid(
+                SysMonVramGrid,
+                _sysMonVramRows,
+                SysMonTreeBuilder.BuildGpuTreeRows(vram.TopVramProcesses, _expandedGpuGroups),
+                SysMonGpuExpandAllBtn,
+                preserveSelection: true);
+
+            if (SysMonInspectorBorder.Visibility == Visibility.Visible && _inspectedPid > 0)
+            {
+                _ = LoadProcessInspectorAsync(_inspectedPid, _inspectedProcessName);
+            }
+        }
+        catch
+        {
+            // Fail gracefully
+        }
+        finally
+        {
+            _isSysMonUpdating = false;
+        }
+    }
+
+    private static void SyncSysMonRows<T>(ObservableCollection<T> target, IReadOnlyList<T> source)
+    {
+        int min = Math.Min(target.Count, source.Count);
+        for (int i = 0; i < min; i++)
+        {
+            if (!EqualityComparer<T>.Default.Equals(target[i], source[i]))
+            {
+                target[i] = source[i];
+            }
+        }
+
+        while (target.Count > source.Count)
+        {
+            target.RemoveAt(target.Count - 1);
+        }
+
+        for (int i = target.Count; i < source.Count; i++)
+        {
+            target.Add(source[i]);
+        }
+    }
+
+    private void InitializeSysMonIntervalUi(double savedSeconds)
+    {
+        double clamped = Math.Clamp(double.IsNaN(savedSeconds) || savedSeconds <= 0 ? 2.0 : savedSeconds, 0.2, 3600.0);
+        _sysMonTimer.Interval = TimeSpan.FromSeconds(clamped);
+
+        if (SysMonIntervalCombo == null) return;
+        _isInitializingSysMonInterval = true;
+        try
+        {
+            ComboBoxItem? matched = null;
+            ComboBoxItem? customItem = null;
+            foreach (object obj in SysMonIntervalCombo.Items)
+            {
+                if (obj is not ComboBoxItem item) continue;
+                string tag = item.Tag?.ToString() ?? string.Empty;
+                if (string.Equals(tag, "custom", StringComparison.OrdinalIgnoreCase))
+                {
+                    customItem = item;
+                }
+                else if (double.TryParse(tag, NumberStyles.Float, CultureInfo.InvariantCulture, out double presetSec) &&
+                         Math.Abs(presetSec - clamped) < 0.01)
+                {
+                    matched = item;
+                }
+            }
+
+            if (matched != null)
+            {
+                SysMonIntervalCombo.SelectedItem = matched;
+                if (SysMonCustomIntervalPanel != null) SysMonCustomIntervalPanel.Visibility = Visibility.Collapsed;
+            }
+            else if (customItem != null)
+            {
+                SysMonIntervalCombo.SelectedItem = customItem;
+                if (SysMonCustomIntervalBox != null) SysMonCustomIntervalBox.Text = clamped.ToString("G", CultureInfo.InvariantCulture);
+                if (SysMonCustomIntervalPanel != null) SysMonCustomIntervalPanel.Visibility = Visibility.Visible;
+            }
+        }
+        finally
+        {
+            _isInitializingSysMonInterval = false;
+        }
+    }
+
+    private void OnSysMonIntervalSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isInitializingSysMonInterval) return;
+        if (SysMonIntervalCombo?.SelectedItem is not ComboBoxItem item) return;
+
+        string tag = item.Tag?.ToString() ?? string.Empty;
+        if (string.Equals(tag, "custom", StringComparison.OrdinalIgnoreCase))
+        {
+            if (SysMonCustomIntervalPanel != null) SysMonCustomIntervalPanel.Visibility = Visibility.Visible;
+            if (SysMonCustomIntervalBox != null)
+            {
+                SysMonCustomIntervalBox.Text = _sysMonTimer.Interval.TotalSeconds.ToString("0.##", CultureInfo.InvariantCulture);
+                SysMonCustomIntervalBox.Focus();
+                SysMonCustomIntervalBox.SelectAll();
+            }
+            return;
+        }
+
+        if (SysMonCustomIntervalPanel != null) SysMonCustomIntervalPanel.Visibility = Visibility.Collapsed;
+        if (double.TryParse(tag, NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds) && seconds > 0)
+        {
+            ApplySysMonIntervalSeconds(seconds);
+        }
+    }
+
+    private void OnSysMonCustomIntervalApplyClick(object sender, RoutedEventArgs e)
+    {
+        ApplyCustomSysMonIntervalFromInput();
+    }
+
+    private void OnSysMonCustomIntervalKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            ApplyCustomSysMonIntervalFromInput();
+        }
+    }
+
+    private void ApplyCustomSysMonIntervalFromInput()
+    {
+        string raw = (SysMonCustomIntervalBox?.Text ?? string.Empty).Trim().Replace(',', '.');
+        if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds) || double.IsNaN(seconds) || double.IsInfinity(seconds))
+        {
+            ShowSysMonBanner("Enter a valid number of seconds between 0.2 and 3600 (e.g. 0.5, 2, 10, 30).", true);
+            return;
+        }
+
+        double clamped = Math.Clamp(seconds, 0.2, 3600.0);
+        if (SysMonCustomIntervalBox != null)
+        {
+            SysMonCustomIntervalBox.Text = clamped.ToString("0.##", CultureInfo.InvariantCulture);
+        }
+
+        ApplySysMonIntervalSeconds(clamped);
+        ShowSysMonBanner($"SysMon refresh interval set to {clamped:0.##} seconds.", false);
+    }
+
+    private void ApplySysMonIntervalSeconds(double seconds)
+    {
+        double clamped = Math.Clamp(seconds, 0.2, 3600.0);
+        _sysMonTimer.Interval = TimeSpan.FromSeconds(clamped);
+        _appSettings.Save(_appSettings.Settings with { SysMonIntervalSeconds = clamped });
+    }
+
+    private void OnSysMonPauseClick(object sender, RoutedEventArgs e)
+    {
+        _isSysMonPaused = !_isSysMonPaused;
+        SysMonPauseButton.Content = _isSysMonPaused ? "▶ Resume" : "⏸ Pause";
+        SysMonStatusBadge.Text = _isSysMonPaused ? "⏸ SYSMON PAUSED" : "● SYSMON ACTIVE";
+        SysMonStatusBadge.Foreground = _isSysMonPaused ? (Brush)FindResource("Amber") : (Brush)FindResource("Green");
+        ((Border)SysMonStatusBadge.Parent).BorderBrush = _isSysMonPaused ? (Brush)FindResource("Amber") : (Brush)FindResource("Green");
+    }
+
+    private async void OnSysMonRefreshClick(object sender, RoutedEventArgs e)
+    {
+        await UpdateSysMonTelemetryAsync();
+    }
+
+    private async void OnSysMonTrimWorkingSetsClick(object sender, RoutedEventArgs e)
+    {
+        SysMonTrimButton.IsEnabled = false;
+        try
+        {
+            var res = await Task.Run(() => _sysMonProvider.TrimWorkingSets());
+            ShowSysMonBanner(res.Message, !res.Success);
+            await UpdateSysMonTelemetryAsync();
+        }
+        finally
+        {
+            SysMonTrimButton.IsEnabled = true;
+        }
+    }
+
+    private async void OnSysMonFlushStandbyClick(object sender, RoutedEventArgs e)
+    {
+        SysMonFlushStandbyButton.IsEnabled = false;
+        try
+        {
+            var res = await Task.Run(() => _sysMonProvider.PurgeStandbyList());
+            ShowSysMonBanner(res.Message, !res.Success);
+            await UpdateSysMonTelemetryAsync();
+        }
+        finally
+        {
+            SysMonFlushStandbyButton.IsEnabled = true;
+        }
+    }
+
+    private async void OnSysMonFlushModifiedClick(object sender, RoutedEventArgs e)
+    {
+        SysMonFlushModifiedButton.IsEnabled = false;
+        try
+        {
+            var res = await Task.Run(() => _sysMonProvider.FlushModifiedPages());
+            ShowSysMonBanner(res.Message, !res.Success);
+            await UpdateSysMonTelemetryAsync();
+        }
+        finally
+        {
+            SysMonFlushModifiedButton.IsEnabled = true;
+        }
+    }
+
+    private async void OnSysMonReclaimGpuClick(object sender, RoutedEventArgs e)
+    {
+        SysMonReclaimGpuButton.IsEnabled = false;
+        try
+        {
+            var res = await Task.Run(() => _sysMonProvider.ReclaimGpuMemory());
+            ShowSysMonBanner(res.Message, !res.Success);
+            await UpdateSysMonTelemetryAsync();
+        }
+        finally
+        {
+            SysMonReclaimGpuButton.IsEnabled = true;
+        }
+    }
+
+    private void OnSysMonOpenCommitManagerClick(object sender, RoutedEventArgs e)
+    {
+        LaunchCommitManagerForCurrentInspection();
+    }
+
+    private void OnCloseSysMonBannerClick(object sender, RoutedEventArgs e)
+    {
+        SysMonActionBanner.Visibility = Visibility.Collapsed;
+    }
+
+    private void ShowSysMonBanner(string message, bool isError = false)
+    {
+        SysMonBannerText.Text = message;
+        SysMonActionBanner.BorderBrush = isError ? (Brush)FindResource("Red") : (Brush)FindResource("Cyan");
+        SysMonBannerText.Foreground = isError ? (Brush)FindResource("Red") : (Brush)FindResource("Text");
+        SysMonActionBanner.Visibility = Visibility.Visible;
+    }
+
+    private void OnSysMonTweakChanged(object sender, RoutedEventArgs e)
+    {
+        if (_isSysMonTweaksLoading) return;
+
+        if (sender == TweakAlwaysUnloadDllCheck)
+        {
+            bool val = TweakAlwaysUnloadDllCheck.IsChecked == true;
+            _sysMonProvider.SetMemoryTweak(nameof(MemoryTweakStatus.AlwaysUnloadDll), val);
+            ShowSysMonBanner($"AlwaysUnloadDLL {(val ? "enabled (Explorer will unload idle DLLs immediately)" : "disabled")}.");
+        }
+        else if (sender == TweakDisablePagingExecCheck)
+        {
+            bool val = TweakDisablePagingExecCheck.IsChecked == true;
+            _sysMonProvider.SetMemoryTweak(nameof(MemoryTweakStatus.DisablePagingExecutive), val);
+            ShowSysMonBanner($"DisablePagingExecutive {(val ? "enabled (Windows kernel locked in physical RAM for 0 latency)" : "disabled")}.");
+        }
+        else if (sender == TweakLargeSystemCacheCheck)
+        {
+            bool val = TweakLargeSystemCacheCheck.IsChecked == true;
+            _sysMonProvider.SetMemoryTweak(nameof(MemoryTweakStatus.LargeSystemCache), val);
+            ShowSysMonBanner($"LargeSystemCache {(val ? "enabled (Server filesystem cache priority)" : "disabled (Optimized for desktop & games)")}.");
+        }
+        else if (sender == TweakClearPageFileCheck)
+        {
+            bool val = TweakClearPageFileCheck.IsChecked == true;
+            _sysMonProvider.SetMemoryTweak(nameof(MemoryTweakStatus.ClearPageFileAtShutdown), val);
+            ShowSysMonBanner($"ClearPageFileAtShutdown {(val ? "enabled (Paging file zeroed on shutdown)" : "disabled")}.");
+        }
+    }
+
+    private void OnSysMonKillCpuProcessClick(object sender, RoutedEventArgs e)
+    {
+        if (SysMonCpuGrid.SelectedItem is ProcessCpuItem item)
+        {
+            KillProcessById(item.ProcessId, item.ProcessName);
+        }
+    }
+
+    private void OnSysMonKillVramProcessClick(object sender, RoutedEventArgs e)
+    {
+        if (SysMonVramGrid.SelectedItem is SysMonTreeRowItem item)
+        {
+            KillProcessById(item.ProcessId, item.ProcessName);
+        }
+    }
+
+    private void KillProcessById(int pid, string name)
+    {
+        var mbResult = System.Windows.MessageBox.Show(
+            $"Are you sure you want to terminate process '{name}' (PID: {pid})?",
+            "Terminate Process",
+            System.Windows.MessageBoxButton.YesNo,
+            System.Windows.MessageBoxImage.Warning);
+
+        if (mbResult == System.Windows.MessageBoxResult.Yes)
+        {
+            try
+            {
+                using var proc = Process.GetProcessById(pid);
+                proc.Kill();
+                ShowSysMonBanner($"Process '{name}' (PID: {pid}) terminated.");
+                _ = UpdateSysMonTelemetryAsync();
+            }
+            catch (Exception ex)
+            {
+                ShowSysMonBanner($"Failed to terminate process: {ex.Message}", isError: true);
+            }
+        }
+    }
+
+    private void OnSysMonTrimSelectedProcessClick(object sender, RoutedEventArgs e)
+    {
+        if (SysMonVramGrid.SelectedItem is SysMonTreeRowItem item)
+        {
+            var res = _sysMonProvider.TrimProcess(item.ProcessId);
+            ShowSysMonBanner(res.Message, !res.Success);
+            _ = UpdateSysMonTelemetryAsync();
+        }
+    }
+
+    private void OnSysMonTrimVramGroupClick(object sender, RoutedEventArgs e)
+    {
+        if (SysMonVramGrid.SelectedItem is SysMonTreeRowItem item)
+        {
+            var res = _sysMonProvider.TrimProcessGroup(item.ProcessName);
+            ShowSysMonBanner(res.Message, !res.Success);
+            _ = UpdateSysMonTelemetryAsync();
+        }
+    }
+
+    private void OnSysMonInvestigateCpuProcessClick(object sender, RoutedEventArgs e)
+    {
+        if (SysMonCpuGrid.SelectedItem is ProcessCpuItem item)
+        {
+            InvestigateProcessFromSysMon(item.ProcessId, item.ProcessName);
+        }
+    }
+
+    private void OnSysMonInvestigateVramProcessClick(object sender, RoutedEventArgs e)
+    {
+        if (SysMonVramGrid.SelectedItem is SysMonTreeRowItem item)
+        {
+            InvestigateProcessFromSysMon(item.ProcessId, item.ProcessName);
+        }
+    }
+
+    private void OnSysMonTrimRamSelectedProcessClick(object sender, RoutedEventArgs e)
+    {
+        if (SysMonRamGrid.SelectedItem is SysMonTreeRowItem item)
+        {
+            var res = _sysMonProvider.TrimProcess(item.ProcessId);
+            ShowSysMonBanner(res.Message, !res.Success);
+            _ = UpdateSysMonTelemetryAsync();
+        }
+    }
+
+    private void OnSysMonKillRamProcessClick(object sender, RoutedEventArgs e)
+    {
+        if (SysMonRamGrid.SelectedItem is SysMonTreeRowItem item)
+        {
+            KillProcessById(item.ProcessId, item.ProcessName);
+        }
+    }
+
+    private void OnSysMonInvestigateRamProcessClick(object sender, RoutedEventArgs e)
+    {
+        if (SysMonRamGrid.SelectedItem is SysMonTreeRowItem item)
+        {
+            InvestigateProcessFromSysMon(item.ProcessId, item.ProcessName);
+        }
+    }
+
+    private void OnSysMonViewFilterChanged(object sender, RoutedEventArgs e)
+    {
+        if (SysMonCpuCol == null || SysMonGpuCol == null || SysMonRamCol == null) return;
+
+        if (SysMonViewAllRadio?.IsChecked == true)
+        {
+            SysMonCpuCol.Width = new GridLength(1.05, GridUnitType.Star);
+            SysMonRamCol.Width = new GridLength(1.05, GridUnitType.Star);
+            SysMonGpuCol.Width = new GridLength(1.05, GridUnitType.Star);
+            if (SysMonSplitCol1 != null) SysMonSplitCol1.Width = new GridLength(6);
+            if (SysMonSplitCol2 != null) SysMonSplitCol2.Width = new GridLength(6);
+            if (SysMonSplitter1 != null) SysMonSplitter1.Visibility = Visibility.Visible;
+            if (SysMonSplitter2 != null) SysMonSplitter2.Visibility = Visibility.Visible;
+            if (SysMonCpuPanel != null) SysMonCpuPanel.Visibility = Visibility.Visible;
+            if (SysMonGpuPanel != null) SysMonGpuPanel.Visibility = Visibility.Visible;
+            if (SysMonRamPanel != null) SysMonRamPanel.Visibility = Visibility.Visible;
+        }
+        else if (SysMonViewCpuRadio?.IsChecked == true)
+        {
+            SysMonCpuCol.Width = new GridLength(1.0, GridUnitType.Star);
+            SysMonGpuCol.Width = new GridLength(0);
+            SysMonRamCol.Width = new GridLength(0);
+            if (SysMonSplitCol1 != null) SysMonSplitCol1.Width = new GridLength(0);
+            if (SysMonSplitCol2 != null) SysMonSplitCol2.Width = new GridLength(0);
+            if (SysMonSplitter1 != null) SysMonSplitter1.Visibility = Visibility.Collapsed;
+            if (SysMonSplitter2 != null) SysMonSplitter2.Visibility = Visibility.Collapsed;
+            if (SysMonCpuPanel != null) SysMonCpuPanel.Visibility = Visibility.Visible;
+            if (SysMonGpuPanel != null) SysMonGpuPanel.Visibility = Visibility.Collapsed;
+            if (SysMonRamPanel != null) SysMonRamPanel.Visibility = Visibility.Collapsed;
+        }
+        else if (SysMonViewGpuRadio?.IsChecked == true)
+        {
+            SysMonCpuCol.Width = new GridLength(0);
+            SysMonGpuCol.Width = new GridLength(1.0, GridUnitType.Star);
+            SysMonRamCol.Width = new GridLength(0);
+            if (SysMonSplitCol1 != null) SysMonSplitCol1.Width = new GridLength(0);
+            if (SysMonSplitCol2 != null) SysMonSplitCol2.Width = new GridLength(0);
+            if (SysMonSplitter1 != null) SysMonSplitter1.Visibility = Visibility.Collapsed;
+            if (SysMonSplitter2 != null) SysMonSplitter2.Visibility = Visibility.Collapsed;
+            if (SysMonCpuPanel != null) SysMonCpuPanel.Visibility = Visibility.Collapsed;
+            if (SysMonGpuPanel != null) SysMonGpuPanel.Visibility = Visibility.Visible;
+            if (SysMonRamPanel != null) SysMonRamPanel.Visibility = Visibility.Collapsed;
+        }
+        else if (SysMonViewRamRadio?.IsChecked == true)
+        {
+            SysMonCpuCol.Width = new GridLength(0);
+            SysMonGpuCol.Width = new GridLength(0);
+            SysMonRamCol.Width = new GridLength(1.0, GridUnitType.Star);
+            if (SysMonSplitCol1 != null) SysMonSplitCol1.Width = new GridLength(0);
+            if (SysMonSplitCol2 != null) SysMonSplitCol2.Width = new GridLength(0);
+            if (SysMonSplitter1 != null) SysMonSplitter1.Visibility = Visibility.Collapsed;
+            if (SysMonSplitter2 != null) SysMonSplitter2.Visibility = Visibility.Collapsed;
+            if (SysMonCpuPanel != null) SysMonCpuPanel.Visibility = Visibility.Collapsed;
+            if (SysMonGpuPanel != null) SysMonGpuPanel.Visibility = Visibility.Collapsed;
+            if (SysMonRamPanel != null) SysMonRamPanel.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void OnSysMonCpuGridSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressSysMonSelection) return;
+        if (SysMonCpuGrid.SelectedItem is ProcessCpuItem item)
+        {
+            SyncCrossSysMonHighlight(SysMonCpuGrid, item.ProcessId, item.ProcessName, preferGroupHeader: false);
+            _ = LoadProcessInspectorAsync(item.ProcessId, item.ProcessName);
+        }
+    }
+
+    private void OnSysMonVramGridSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressSysMonSelection) return;
+        if (SysMonVramGrid.SelectedItem is SysMonTreeRowItem item)
+        {
+            SyncCrossSysMonHighlight(SysMonVramGrid, item.ProcessId, item.ProcessName, preferGroupHeader: item.IsGroupHeader);
+            _ = LoadProcessInspectorAsync(item.ProcessId, item.ProcessName);
+        }
+    }
+
+    private void OnSysMonRamGridSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressSysMonSelection) return;
+        if (SysMonRamGrid.SelectedItem is SysMonTreeRowItem item)
+        {
+            SyncCrossSysMonHighlight(SysMonRamGrid, item.ProcessId, item.ProcessName, preferGroupHeader: item.IsGroupHeader);
+            _ = LoadProcessInspectorAsync(item.ProcessId, item.ProcessName);
+        }
+    }
+
+    private void SyncCrossSysMonHighlight(DataGrid sourceGrid, int pid, string processName, bool preferGroupHeader)
+    {
+        _suppressSysMonSelection = true;
+        try
+        {
+            if (sourceGrid != SysMonRamGrid && SysMonRamGrid != null)
+            {
+                HighlightMatchingTreeRow(SysMonRamGrid, _sysMonRamRows, pid, processName, preferGroupHeader);
+            }
+
+            if (sourceGrid != SysMonVramGrid && SysMonVramGrid != null)
+            {
+                HighlightMatchingTreeRow(SysMonVramGrid, _sysMonVramRows, pid, processName, preferGroupHeader);
+            }
+
+            if (sourceGrid != SysMonCpuGrid && SysMonCpuGrid != null)
+            {
+                var cpuMatch = (preferGroupHeader
+                        ? _sysMonCpuRows.FirstOrDefault(p => string.Equals(p.ProcessName, processName, StringComparison.OrdinalIgnoreCase))
+                        : _sysMonCpuRows.FirstOrDefault(p => p.ProcessId == pid)
+                          ?? _sysMonCpuRows.FirstOrDefault(p => string.Equals(p.ProcessName, processName, StringComparison.OrdinalIgnoreCase)));
+                SysMonCpuGrid.SelectedItem = cpuMatch;
+                if (cpuMatch != null)
+                {
+                    SysMonCpuGrid.ScrollIntoView(cpuMatch);
+                }
+            }
+        }
+        finally
+        {
+            _suppressSysMonSelection = false;
+        }
+    }
+
+    private static void HighlightMatchingTreeRow(
+        DataGrid targetGrid,
+        ObservableCollection<SysMonTreeRowItem> rows,
+        int pid,
+        string processName,
+        bool preferGroupHeader)
+    {
+        SysMonTreeRowItem? match = null;
+        if (preferGroupHeader)
+        {
+            match = rows.FirstOrDefault(r => r.IsGroupHeader && string.Equals(r.ProcessName, processName, StringComparison.OrdinalIgnoreCase))
+                    ?? rows.FirstOrDefault(r => string.Equals(r.ProcessName, processName, StringComparison.OrdinalIgnoreCase));
+        }
+        else if (pid > 0)
+        {
+            match = rows.FirstOrDefault(r => r.ProcessId == pid && !r.IsGroupHeader)
+                    ?? rows.FirstOrDefault(r => string.Equals(r.ProcessName, processName, StringComparison.OrdinalIgnoreCase));
+        }
+        else
+        {
+            match = rows.FirstOrDefault(r => string.Equals(r.ProcessName, processName, StringComparison.OrdinalIgnoreCase));
+        }
+
+        targetGrid.SelectedItem = match;
+        if (match != null)
+        {
+            targetGrid.ScrollIntoView(match);
+        }
+    }
+
+    private void RebuildSysMonTreeGrid(
+        DataGrid? grid,
+        ObservableCollection<SysMonTreeRowItem> targetRows,
+        IReadOnlyList<SysMonTreeRowItem> projectedRows,
+        System.Windows.Controls.Button? expandAllBtn,
+        bool preserveSelection)
+    {
+        if (grid == null) return;
+
+        string? prevKey = preserveSelection ? (grid.SelectedItem as SysMonTreeRowItem)?.RowKey : null;
+
+        _suppressSysMonSelection = true;
+        try
+        {
+            SyncSysMonRows(targetRows, projectedRows);
+            if (!string.IsNullOrEmpty(prevKey))
+            {
+                grid.SelectedItem = targetRows.FirstOrDefault(r => string.Equals(r.RowKey, prevKey, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+        finally
+        {
+            _suppressSysMonSelection = false;
+        }
+
+        if (expandAllBtn != null)
+        {
+            bool anyExpanded = targetRows.Any(r => r.IsGroupHeader && r.IsExpanded);
+            expandAllBtn.Content = anyExpanded ? "▾ Collapse All" : "▸ Expand All";
+        }
+    }
+
+    private void OnGpuTreeToggleClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.DataContext is SysMonTreeRowItem item && item.IsGroupHeader)
+        {
+            ToggleGpuGroupExpanded(item.ProcessName);
+            e.Handled = true;
+        }
+    }
+
+    private void OnSysMonVramGridDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (ItemsControl.ContainerFromElement(SysMonVramGrid, e.OriginalSource as DependencyObject) is DataGridRow row &&
+            row.Item is SysMonTreeRowItem item &&
+            item.IsGroupHeader)
+        {
+            ToggleGpuGroupExpanded(item.ProcessName);
+            e.Handled = true;
+        }
+    }
+
+    private void OnGpuExpandCollapseAllClick(object sender, RoutedEventArgs e)
+    {
+        if (_lastVramMetrics == null) return;
+        ToggleExpandAll(_sysMonVramRows, _expandedGpuGroups, _lastVramMetrics.TopVramProcesses.Where(p => p.InstanceCount > 1).Select(p => p.ProcessName));
+        RebuildSysMonTreeGrid(
+            SysMonVramGrid,
+            _sysMonVramRows,
+            SysMonTreeBuilder.BuildGpuTreeRows(_lastVramMetrics.TopVramProcesses, _expandedGpuGroups),
+            SysMonGpuExpandAllBtn,
+            preserveSelection: true);
+    }
+
+    private void ToggleGpuGroupExpanded(string processName)
+    {
+        if (_lastVramMetrics == null || string.IsNullOrWhiteSpace(processName)) return;
+        if (!_expandedGpuGroups.Add(processName))
+        {
+            _expandedGpuGroups.Remove(processName);
+        }
+
+        RebuildSysMonTreeGrid(
+            SysMonVramGrid,
+            _sysMonVramRows,
+            SysMonTreeBuilder.BuildGpuTreeRows(_lastVramMetrics.TopVramProcesses, _expandedGpuGroups),
+            SysMonGpuExpandAllBtn,
+            preserveSelection: true);
+    }
+
+    private void OnRamTreeToggleClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.DataContext is SysMonTreeRowItem item && item.IsGroupHeader)
+        {
+            ToggleRamGroupExpanded(item.ProcessName);
+            e.Handled = true;
+        }
+    }
+
+    private void OnSysMonRamGridDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (ItemsControl.ContainerFromElement(SysMonRamGrid, e.OriginalSource as DependencyObject) is DataGridRow row &&
+            row.Item is SysMonTreeRowItem item &&
+            item.IsGroupHeader)
+        {
+            ToggleRamGroupExpanded(item.ProcessName);
+            e.Handled = true;
+        }
+    }
+
+    private void OnRamExpandCollapseAllClick(object sender, RoutedEventArgs e)
+    {
+        if (_lastMemoryMetrics == null) return;
+        ToggleExpandAll(_sysMonRamRows, _expandedRamGroups, _lastMemoryMetrics.TopRamProcesses.Where(p => p.InstanceCount > 1).Select(p => p.ProcessName));
+        RebuildSysMonTreeGrid(
+            SysMonRamGrid,
+            _sysMonRamRows,
+            SysMonTreeBuilder.BuildRamTreeRows(_lastMemoryMetrics.TopRamProcesses, _expandedRamGroups),
+            SysMonRamExpandAllBtn,
+            preserveSelection: true);
+    }
+
+    private void ToggleRamGroupExpanded(string processName)
+    {
+        if (_lastMemoryMetrics == null || string.IsNullOrWhiteSpace(processName)) return;
+        if (!_expandedRamGroups.Add(processName))
+        {
+            _expandedRamGroups.Remove(processName);
+        }
+
+        RebuildSysMonTreeGrid(
+            SysMonRamGrid,
+            _sysMonRamRows,
+            SysMonTreeBuilder.BuildRamTreeRows(_lastMemoryMetrics.TopRamProcesses, _expandedRamGroups),
+            SysMonRamExpandAllBtn,
+            preserveSelection: true);
+    }
+
+    private static void ToggleExpandAll(
+        ObservableCollection<SysMonTreeRowItem> rows,
+        HashSet<string> expandedGroups,
+        IEnumerable<string> multiInstanceNames)
+    {
+        if (rows.Any(r => r.IsGroupHeader && r.IsExpanded))
+        {
+            expandedGroups.Clear();
+            return;
+        }
+
+        foreach (string name in multiInstanceNames)
+        {
+            expandedGroups.Add(name);
+        }
+    }
+
+    private async Task LoadProcessInspectorAsync(int pid, string processName)
+    {
+        _inspectedPid = pid;
+        _inspectedProcessName = processName;
+        long requestVersion = System.Threading.Interlocked.Increment(ref _inspectorRequestVersion);
+
+        try
+        {
+            var info = await Task.Run(() => _sysMonProvider.GetProcessDetailedInfo(pid, processName));
+            if (requestVersion != System.Threading.Volatile.Read(ref _inspectorRequestVersion)) return;
+            _inspectedExecutablePath = info.ExecutablePath;
+
+            SysMonInspectorBorder.Visibility = Visibility.Visible;
+            SysMonInspectorTitleText.Text = string.IsNullOrWhiteSpace(info.FileDescription)
+                ? $"{info.ProcessName} (PID {info.ProcessId})"
+                : $"{info.ProcessName} — {info.FileDescription} (PID {info.ProcessId})";
+
+            SysMonInspectorCategoryBadge.Text = info.Category;
+
+            if (info.InstanceCount > 1)
+            {
+                SysMonInspectorGroupBadgeBorder.Visibility = Visibility.Visible;
+                SysMonInspectorGroupBadge.Text = $"{info.InstanceCount} Instances • Combined Total: {info.GroupWorkingSetMb:F0} MB RAM / {info.GroupCommitMb:F0} MB Commit";
+                SysMonInspectorTrimGroupBtn.Visibility = Visibility.Visible;
+                SysMonInspectorTrimGroupBtn.Content = $"🧹 Trim All {info.InstanceCount} Instances";
+            }
+            else
+            {
+                SysMonInspectorGroupBadgeBorder.Visibility = Visibility.Visible;
+                SysMonInspectorGroupBadge.Text = "Single Instance";
+                SysMonInspectorTrimGroupBtn.Visibility = Visibility.Collapsed;
+            }
+
+            SysMonInspectorWorkingSetText.Text = $"Working Set: {info.WorkingSetMb:F1} MB (Peak: {info.PeakWorkingSetMb:F1} MB)";
+            SysMonInspectorCommitText.Text = $"Private Commit: {info.PrivateCommitMb:F1} MB | Addr Space: {SysMonFormatting.FormatMemoryMb(info.VirtualMemoryMb)} (Reserved)";
+            SysMonInspectorThreadsText.Text = $"Threads: {info.ThreadCount} (Group: {info.GroupThreadCount}) | Handles: {info.HandleCount} | Priority: {info.BasePriority}";
+            SysMonInspectorRuntimeText.Text = $"CPU Time: {info.TotalCpuTimeText} | Started: {info.StartTimeText}";
+            if (info.HasGpuContext)
+            {
+                string budgetText = info.GpuLocalBudgetMb > 0
+                    ? SysMonFormatting.FormatMemoryMb(info.GpuLocalBudgetMb)
+                    : "--";
+                string reserveHeadroom = info.AdapterAvailableReservationMb > 0
+                    ? $" (Res Headroom: {SysMonFormatting.FormatMemoryMb(info.AdapterAvailableReservationMb)})"
+                    : string.Empty;
+                SysMonInspectorGpuText.Text =
+                    $"GPU WDDM: {SysMonFormatting.FormatMemoryMb(info.GpuDedicatedResidentMb)} Res / {SysMonFormatting.FormatMemoryMb(info.GpuDedicatedCommitMb)} Commit | Shared: {SysMonFormatting.FormatMemoryMb(info.GpuSharedResidentMb)} | Budget: {budgetText}{reserveHeadroom}";
+                SysMonInspectorGpuText.Foreground = (Brush)FindResource("Magenta");
+            }
+            else
+            {
+                SysMonInspectorGpuText.Text = "GPU WDDM: None (No Active GPU Context)";
+                SysMonInspectorGpuText.Foreground = (Brush)FindResource("Muted");
+            }
+            SysMonInspectorEnginesText.Text = $"Loaded Engines: {info.LoadedKeyModules}";
+
+            string companySuffix = string.IsNullOrWhiteSpace(info.CompanyName) ? "" : $"   |   Publisher: {info.CompanyName}";
+            SysMonInspectorPathText.Text = $"Path: {info.ExecutablePath}{companySuffix}";
+            SysMonInspectorInsightText.Text = $"💡 {info.InsightNote}";
+
+            bool isDiscord = string.Equals(info.ProcessName, "discord", StringComparison.OrdinalIgnoreCase);
+            SysMonInspectorTweakGuideBtn.Content = isDiscord ? "📖 Discord Tweak Guide" : "📖 Tweak Guide";
+            SysMonInspectorTweakGuideBtn.Foreground = (Brush)FindResource(isDiscord ? "Amber" : "Cyan");
+
+            SysMonInspectorOpenFolderBtn.IsEnabled = System.IO.File.Exists(info.ExecutablePath);
+        }
+        catch { }
+    }
+
+    private async void OnInspectorTrimPidClick(object sender, RoutedEventArgs e)
+    {
+        if (_inspectedPid <= 0) return;
+        var res = await Task.Run(() => _sysMonProvider.TrimProcess(_inspectedPid));
+        ShowSysMonBanner(res.Message, !res.Success);
+        await UpdateSysMonTelemetryAsync();
+    }
+
+    private async void OnInspectorTrimGroupClick(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_inspectedProcessName)) return;
+        var res = await Task.Run(() => _sysMonProvider.TrimProcessGroup(_inspectedProcessName));
+        ShowSysMonBanner(res.Message, !res.Success);
+        await UpdateSysMonTelemetryAsync();
+    }
+
+    private void OnInspectorOpenFolderClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (System.IO.File.Exists(_inspectedExecutablePath))
+            {
+                Process.Start("explorer.exe", $"/select,\"{_inspectedExecutablePath}\"");
+            }
+        }
+        catch { }
+    }
+
+    private void OnInspectorAiClick(object sender, RoutedEventArgs e)
+    {
+        if (_inspectedPid > 0 || !string.IsNullOrWhiteSpace(_inspectedProcessName))
+        {
+            InvestigateProcessFromSysMon(_inspectedPid, _inspectedProcessName);
+        }
+    }
+
+    private void OnInspectorKillClick(object sender, RoutedEventArgs e)
+    {
+        if (_inspectedPid > 0)
+        {
+            KillProcessById(_inspectedPid, _inspectedProcessName);
+        }
+    }
+
+    private void OnCloseInspectorClick(object sender, RoutedEventArgs e)
+    {
+        SysMonInspectorBorder.Visibility = Visibility.Collapsed;
+        _inspectedPid = 0;
+    }
+
+    private void OnInspectorTweakGuideClick(object sender, RoutedEventArgs e)
+    {
+        OpenSysMonTweakGuide(_inspectedProcessName);
+    }
+
+    private void OnInspectorCommitXRayClick(object sender, RoutedEventArgs e)
+    {
+        LaunchCommitManagerForCurrentInspection();
+    }
+
+    private void LaunchCommitManagerForCurrentInspection()
+    {
+        bool inspectorOpen = SysMonInspectorBorder.Visibility == Visibility.Visible;
+        int? pid = inspectorOpen && _inspectedPid > 0 ? _inspectedPid : null;
+        string? processName = inspectorOpen && !string.IsNullOrWhiteSpace(_inspectedProcessName) ? _inspectedProcessName : null;
+        LaunchSpectraCommitManager(pid, processName);
+    }
+
+    private DateTime _lastCommitAlertFileWriteUtc = DateTime.MinValue;
+    private readonly Dictionary<string, DateTimeOffset> _commitAlertCooldowns = new(StringComparer.OrdinalIgnoreCase);
+
+    private void PollCommitManagerAlerts()
+    {
+        try
+        {
+            string path = SpectraCommitManager.Core.Services.CommitLiveAlertBridge.DefaultSnapshotPath;
+            if (!File.Exists(path)) return;
+
+            DateTime writeUtc = File.GetLastWriteTimeUtc(path);
+            if (writeUtc == _lastCommitAlertFileWriteUtc) return;
+            _lastCommitAlertFileWriteUtc = writeUtc;
+
+            DateTimeOffset nowUtc = DateTimeOffset.UtcNow;
+            var snapshot = SpectraCommitManager.Core.Services.CommitLiveAlertBridge.TryReadFreshSnapshot(
+                nowUtc,
+                TimeSpan.FromMinutes(2),
+                path);
+            if (snapshot is null || snapshot.ImportantAlerts.Count == 0) return;
+
+            foreach (var item in snapshot.ImportantAlerts)
+            {
+                if (!string.Equals(item.Severity, "Critical", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(item.Severity, "Warning", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (_commitAlertCooldowns.TryGetValue(item.AlertKey, out DateTimeOffset lastShown) &&
+                    (nowUtc - lastShown).TotalMinutes < 10.0)
+                {
+                    continue;
+                }
+
+                _commitAlertCooldowns[item.AlertKey] = nowUtc;
+                string prefix = string.Equals(item.Severity, "Critical", StringComparison.OrdinalIgnoreCase)
+                    ? "[CommitManager CRITICAL]"
+                    : "[CommitManager]";
+                AddAlert(DateTimeOffset.Now, $"{prefix} {item.Summary}");
+
+                if (SysMonTab?.IsChecked == true)
+                {
+                    ShowSysMonBanner($"{prefix} {item.Summary}", string.Equals(item.Severity, "Critical", StringComparison.OrdinalIgnoreCase));
+                }
+            }
+        }
+        catch (IOException)
+        {
+            // Ignore transient write contention.
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Ignore transient access restrictions.
+        }
+    }
+
+    private void LaunchSpectraCommitManager(int? pid, string? processName)
+    {
+        string? exePath = FindCommitManagerExecutablePath();
+
+        using Process? existing = FindRunningCommitManagerProcess(exePath);
+        if (existing != null)
+        {
+            var focusCmd = pid is > 0
+                ? new SpectraCommitManager.Core.Services.CommitFocusCommand(SpectraCommitManager.Core.Services.CommitFocusAction.InspectPid, Pid: pid.Value)
+                : (!string.IsNullOrWhiteSpace(processName)
+                    ? new SpectraCommitManager.Core.Services.CommitFocusCommand(SpectraCommitManager.Core.Services.CommitFocusAction.FilterProcess, ProcessName: processName)
+                    : new SpectraCommitManager.Core.Services.CommitFocusCommand(SpectraCommitManager.Core.Services.CommitFocusAction.Show));
+
+            bool piped = SpectraCommitManager.Core.Services.CommitFocusPipeBridge.TrySendCommand(focusCmd);
+            bool hasWindow = TryActivateExistingWindow(existing);
+
+            if (piped)
+            {
+                ShowSysMonBanner(
+                    pid is > 0
+                        ? $"SpectraCommitManager (PID {existing.Id}) focused and scanning PID {pid.Value} ({processName ?? "process"})."
+                        : (!string.IsNullOrWhiteSpace(processName)
+                            ? $"SpectraCommitManager (PID {existing.Id}) focused on process '{processName}'."
+                            : $"SpectraCommitManager (PID {existing.Id}) brought to front."),
+                    false);
+            }
+            else if (hasWindow)
+            {
+                ShowSysMonBanner(
+                    pid is > 0
+                        ? $"SpectraCommitManager is already running (PID {existing.Id}) — focused existing window (select PID {pid.Value} in CommitManager)."
+                        : $"SpectraCommitManager is already running (PID {existing.Id}) — brought window to front.",
+                    false);
+            }
+            else
+            {
+                ShowSysMonBanner(
+                    pid is > 0
+                        ? $"SpectraCommitManager is running in the tray (PID {existing.Id}) — click its Shield-Chip tray icon to inspect PID {pid.Value}."
+                        : $"SpectraCommitManager is running in the tray (PID {existing.Id}) — click its Shield-Chip tray icon to restore.",
+                    false);
+            }
+
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(exePath))
+        {
+            ShowSysMonBanner(
+                "SpectraCommitManager.App.exe was not found alongside SpectraNetworkManager. Rebuild the solution or reinstall SpectraNetworkManager.",
+                true);
+            return;
+        }
+
+        string args = string.Empty;
+        if (pid is > 0)
+        {
+            args = $"--pid {pid.Value}";
+        }
+        else if (!string.IsNullOrWhiteSpace(processName))
+        {
+            args = $"--process \"{processName.Replace("\"", string.Empty, StringComparison.Ordinal)}\"";
+        }
+
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = exePath,
+                Arguments = args,
+                WorkingDirectory = Path.GetDirectoryName(exePath) ?? string.Empty,
+                UseShellExecute = true
+            });
+
+            ShowSysMonBanner(
+                pid is > 0
+                    ? $"Launched SpectraCommitManager inspecting PID {pid.Value} ({processName ?? "process"})."
+                    : "Launched SpectraCommitManager.",
+                false);
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            Error("Failed to launch SpectraCommitManager", ex);
+        }
+    }
+
+    private static string? FindCommitManagerExecutablePath()
+    {
+        // Primary: bundled side-by-side in the unified SpectraNetworkManager folder / portable ZIP.
+        string bundled = Path.Combine(AppContext.BaseDirectory, "SpectraCommitManager.App.exe");
+        if (File.Exists(bundled))
+            return bundled;
+
+        // Dev IDE fallback: resolve sibling build outputs inside the merged solution tree.
+        string? probeDir = AppContext.BaseDirectory;
+        for (int depth = 0; depth < 6 && !string.IsNullOrEmpty(probeDir); depth++)
+        {
+#if DEBUG
+            string relPrimary = Path.Combine(probeDir, "src", "SpectraCommitManager.App", "bin", "Debug", "net8.0-windows", "SpectraCommitManager.App.exe");
+            string relSecondary = Path.Combine(probeDir, "src", "SpectraCommitManager.App", "bin", "Release", "net8.0-windows", "SpectraCommitManager.App.exe");
+#else
+            string relPrimary = Path.Combine(probeDir, "src", "SpectraCommitManager.App", "bin", "Release", "net8.0-windows", "SpectraCommitManager.App.exe");
+            string relSecondary = Path.Combine(probeDir, "src", "SpectraCommitManager.App", "bin", "Debug", "net8.0-windows", "SpectraCommitManager.App.exe");
+#endif
+            if (File.Exists(relPrimary))
+                return relPrimary;
+            if (File.Exists(relSecondary))
+                return relSecondary;
+
+            probeDir = Directory.GetParent(probeDir)?.FullName;
+        }
+
+        // Legacy standalone install / registry fallback for smooth transitions.
+        foreach (Microsoft.Win32.RegistryKey root in new[] { Microsoft.Win32.Registry.LocalMachine, Microsoft.Win32.Registry.CurrentUser })
+        {
+            try
+            {
+                using var key = root.OpenSubKey(@"Software\SpectraCommitManager");
+                if (key != null)
+                {
+                    if (key.GetValue("ExePath") is string exe && File.Exists(exe))
+                        return exe;
+                    if (key.GetValue("InstallDir") is string dir)
+                    {
+                        string candidate = Path.Combine(dir, "SpectraCommitManager.App.exe");
+                        if (File.Exists(candidate))
+                            return candidate;
+                    }
+                }
+
+                using var appPathKey = root.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\App Paths\SpectraCommitManager.App.exe");
+                if (appPathKey?.GetValue(null) is string appPath && File.Exists(appPath))
+                    return appPath;
+            }
+            catch (System.Security.SecurityException)
+            {
+                // Ignore inaccessible registry hives.
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // Ignore inaccessible registry hives.
+            }
+        }
+
+        string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string[] legacyCandidates =
+        [
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "SpectraCommitManager", "SpectraCommitManager.App.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SpectraCommitManager", "SpectraCommitManager.App.exe"),
+            Path.Combine(userProfile, "Desktop", "Antigravity_Code", "SpectraCommitManagerFiles", "SpectraCommitManager", "publish", "app", "SpectraCommitManager.App.exe")
+        ];
+
+        foreach (string candidate in legacyCandidates)
+        {
+            if (File.Exists(candidate))
+                return candidate;
+        }
+
+        return null;
+    }
+
+    private static Process? FindRunningCommitManagerProcess(string? exePath)
+    {
+        using var currentProc = Process.GetCurrentProcess();
+        int currentSessionId = currentProc.SessionId;
+        var namesToCheck = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "SpectraCommitManager.App",
+            "SpectraCommitManager"
+        };
+
+        if (!string.IsNullOrWhiteSpace(exePath))
+        {
+            string baseName = Path.GetFileNameWithoutExtension(exePath);
+            if (!string.IsNullOrWhiteSpace(baseName))
+                namesToCheck.Add(baseName);
+        }
+
+        Process? bestMatch = null;
+        foreach (string procName in namesToCheck)
+        {
+            Process[] processes = Process.GetProcessesByName(procName);
+            foreach (Process proc in processes)
+            {
+                bool keepProc = false;
+                try
+                {
+                    if (proc.SessionId == currentSessionId && !SafeProcessHasExited(proc))
+                    {
+                        bool hasHwnd = SafeHasMainWindowHandle(proc);
+                        if (bestMatch == null || (hasHwnd && !SafeHasMainWindowHandle(bestMatch)))
+                        {
+                            bestMatch?.Dispose();
+                            bestMatch = proc;
+                            keepProc = true;
+                        }
+                    }
+                }
+                catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+                {
+                    // Ignore process access or exit race conditions.
+                }
+
+                if (!keepProc)
+                {
+                    proc.Dispose();
+                }
+            }
+        }
+
+        return bestMatch;
+    }
+
+    private static bool SafeProcessHasExited(Process proc)
+    {
+        try
+        {
+            return proc.HasExited;
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            // Access denied typically means an elevated SpectraCommitManager instance is running.
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return true;
+        }
+    }
+
+    private static bool SafeHasMainWindowHandle(Process proc)
+    {
+        try
+        {
+            return proc.MainWindowHandle != IntPtr.Zero;
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    private static bool TryActivateExistingWindow(Process proc)
+    {
+        try
+        {
+            IntPtr hwnd = proc.MainWindowHandle;
+            if (hwnd == IntPtr.Zero)
+                return false;
+
+            NativeMethods.AllowSetForegroundWindow(proc.Id);
+            if (NativeMethods.IsIconic(hwnd))
+            {
+                NativeMethods.ShowWindow(hwnd, NativeMethods.SW_RESTORE);
+            }
+            else
+            {
+                NativeMethods.ShowWindow(hwnd, NativeMethods.SW_SHOW);
+            }
+
+            NativeMethods.SetForegroundWindow(hwnd);
+            return true;
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    private void OnSysMonOpenTweakGuideClick(object sender, RoutedEventArgs e)
+    {
+        OpenSysMonTweakGuide(_inspectedProcessName);
+    }
+
+    private void OpenSysMonTweakGuide(string? processName)
+    {
+        try
+        {
+            var win = new SysMonTweakGuideWindow(processName) { Owner = this };
+            win.ShowDialog();
+        }
+        catch { }
+    }
+
+    private void OnSysMonTrimCpuSelectedProcessClick(object sender, RoutedEventArgs e)
+    {
+        if (SysMonCpuGrid.SelectedItem is ProcessCpuItem item)
+        {
+            var res = _sysMonProvider.TrimProcess(item.ProcessId);
+            ShowSysMonBanner(res.Message, !res.Success);
+            _ = UpdateSysMonTelemetryAsync();
+        }
+    }
+
+    private async void OnSysMonTrimRamGroupClick(object sender, RoutedEventArgs e)
+    {
+        if (SysMonRamGrid.SelectedItem is SysMonTreeRowItem item)
+        {
+            var res = await Task.Run(() => _sysMonProvider.TrimProcessGroup(item.ProcessName));
+            ShowSysMonBanner(res.Message, !res.Success);
+            await UpdateSysMonTelemetryAsync();
+        }
+    }
+
+    private void InvestigateProcessFromSysMon(int pid, string name)
+    {
+        string? exePath = null;
+        try
+        {
+            using var proc = Process.GetProcessById(pid);
+            exePath = proc.MainModule?.FileName;
+        }
+        catch { }
+
+        LaunchAiInvestigation(pid, exePath, name);
     }
 }
 

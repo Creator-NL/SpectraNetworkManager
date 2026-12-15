@@ -228,6 +228,39 @@ public class AiAndLocalizationTests
         Assert.Contains("quota exceeded", res4, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public void PromptSanitizer_PersonaDirectivesAndSystemAuditHtmlWork()
+    {
+        string zeroTrust = PromptSanitizer.BuildSystemPrompt("English", "ZeroTrust");
+        Assert.Contains("ZERO-TRUST PARANOID", zeroTrust);
+
+        string custom = PromptSanitizer.BuildSystemPrompt("Nederlands", "Custom", "Altijd waarschuwen voor onversleuteld HTTP-verkeer.");
+        Assert.Contains("AANGEPASTE GEBRUIKERSINSTRUCTIE", custom);
+        Assert.Contains("Altijd waarschuwen", custom);
+
+        var snap = new SystemAuditSnapshot
+        {
+            MachineName = "TEST-HOST",
+            OperatingMode = "AskMode",
+            StrictModeEnabled = true,
+            DnsSinkholeRunning = true,
+            DnsQueriesLogged = 1234,
+            DnsQueriesBlocked = 321,
+            TotalProgramsTracked = 42,
+            BlockedProgramsCount = 3,
+            CustomFirewallRulesCount = 7,
+            RecentWfpBlocksCount = 12,
+            QuarantinedItems = new[] { "sketchy.exe — C:\\Temp\\sketchy.exe" },
+            BlockedStartupItems = new[] { "BadUpdater (HKCU Run)" }
+        };
+
+        string html = SystemAuditReportExporter.GenerateHtmlAuditReport(snap);
+        Assert.Contains("TEST-HOST", html);
+        Assert.Contains("STRICT LOCKDOWN", html);
+        Assert.Contains("sketchy.exe", html);
+        Assert.Contains("BadUpdater", html);
+    }
+
     private sealed class MockInvestigationToolContext : IInvestigationToolContext
     {
         public Task<string> GetProcessInfoAsync(int pid, CancellationToken ct) =>

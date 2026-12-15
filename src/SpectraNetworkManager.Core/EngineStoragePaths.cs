@@ -8,23 +8,48 @@ public static class EngineStoragePaths
     private static readonly string UserBase = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SpectraNetworkManager");
 
+    public static string CommonBaseDirectory => CommonBase;
+
+    public static string UserBaseDirectory => UserBase;
+
+    private static string? _cachedBaseDirectory;
+
     public static string BaseDirectory
     {
         get
         {
-            try
+            if (_cachedBaseDirectory is not null)
+                return _cachedBaseDirectory;
+
+            if (TryEnsureWritableDirectory(CommonBase))
             {
-                if (!Directory.Exists(CommonBase))
-                    Directory.CreateDirectory(CommonBase);
+                _cachedBaseDirectory = CommonBase;
                 return CommonBase;
             }
-            catch
-            {
-                // If ProgramData is not writable (e.g. non-elevated standalone mode), fallback to LocalAppData
-                if (!Directory.Exists(UserBase))
-                    Directory.CreateDirectory(UserBase);
-                return UserBase;
-            }
+
+            // If ProgramData is not writable (e.g. non-elevated portable run without installer ACLs), fallback to LocalAppData
+            if (!Directory.Exists(UserBase))
+                Directory.CreateDirectory(UserBase);
+            _cachedBaseDirectory = UserBase;
+            return UserBase;
+        }
+    }
+
+    private static bool TryEnsureWritableDirectory(string dir)
+    {
+        try
+        {
+            if (!Directory.Exists(dir))
+                Directory.CreateDirectory(dir);
+
+            string probe = Path.Combine(dir, $".write-probe-{Environment.ProcessId}-{Guid.NewGuid():N}.tmp");
+            File.WriteAllText(probe, "ok");
+            File.Delete(probe);
+            return true;
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -42,7 +67,10 @@ public static class EngineStoragePaths
     public static string QuarantineVaultPath => GetMigratedPath("quarantine-vault.json");
     public static string BrowserDohBackupPath => GetMigratedPath("browser-doh-backup.json");
     public static string BrowserGuardRulesPath => GetMigratedPath("browser-guard-rules.json");
+    public static string ThreatHuntingPath => GetMigratedPath("threat-hunting.json");
     public static string AiInvestigationsPath => GetMigratedPath("ai-investigations.db");
+    public static string SentinelSettingsPath => GetMigratedPath("sentinel-settings.json");
+    public static string BehaviorBaselinePath => GetMigratedPath("behavior-baseline.db");
     public static string LogsDirectory
     {
         get

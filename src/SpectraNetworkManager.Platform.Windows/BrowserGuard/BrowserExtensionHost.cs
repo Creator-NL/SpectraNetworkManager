@@ -1,11 +1,14 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32;
+using SpectraNetworkManager.Core;
+using SpectraNetworkManager.Core.Ai;
 using SpectraNetworkManager.Core.BrowserGuard;
 
 namespace SpectraNetworkManager.Platform.Windows.BrowserGuard;
@@ -171,49 +174,122 @@ public static class BrowserExtensionHost
     {
         using var stdin = Console.OpenStandardInput();
         using var stdout = Console.OpenStandardOutput();
+        await RunStreamLoopAsync(stdin, stdout, guardManager, ct);
+    }
 
+    internal static async Task RunStreamLoopAsync(
+        Stream stdin,
+        Stream stdout,
+        BrowserGuardManager guardManager,
+        CancellationToken ct)
+    {
         byte[] lengthBuffer = new byte[4];
 
-        while (!ct.IsCancellationRequested)
+        try
         {
-            // 1. Read 4-byte message length
-            int bytesRead = 0;
-            while (bytesRead < 4)
+            while (!ct.IsCancellationRequested)
             {
-                int r = await stdin.ReadAsync(lengthBuffer.AsMemory(bytesRead, 4 - bytesRead), ct);
-                if (r == 0) return; // Stdin closed by browser
-                bytesRead += r;
+                // 1. Read 4-byte message length
+                int bytesRead = 0;
+                while (bytesRead < 4)
+                {
+                    int r = await stdin.ReadAsync(lengthBuffer.AsMemory(bytesRead, 4 - bytesRead), ct);
+                    if (r == 0) return; // Stdin closed by browser
+                    bytesRead += r;
+                }
+
+                int messageLength = BitConverter.ToInt32(lengthBuffer, 0);
+                if (messageLength <= 0 || messageLength > 10 * 1024 * 1024) return; // Malformed length
+
+                // 2. Read UTF-8 payload
+                byte[] messageBuffer = new byte[messageLength];
+                bytesRead = 0;
+                while (bytesRead < messageLength)
+                {
+                    int r = await stdin.ReadAsync(messageBuffer.AsMemory(bytesRead, messageLength - bytesRead), ct);
+                    if (r == 0) return;
+                    bytesRead += r;
+                }
+
+                string requestJson = Encoding.UTF8.GetString(messageBuffer);
+
+                // 3. Process message
+                string responseJson = await ProcessNativeMessageAsync(requestJson, guardManager, ct);
+
+                // 4. Send 4-byte length + UTF-8 payload to browser
+                byte[] responseBytes = Encoding.UTF8.GetBytes(responseJson);
+                byte[] outLength = BitConverter.GetBytes(responseBytes.Length);
+
+                await stdout.WriteAsync(outLength, ct);
+                await stdout.WriteAsync(responseBytes, ct);
+                await stdout.FlushAsync(ct);
             }
-
-            int messageLength = BitConverter.ToInt32(lengthBuffer, 0);
-            if (messageLength <= 0 || messageLength > 10 * 1024 * 1024) return; // Malformed length
-
-            // 2. Read UTF-8 payload
-            byte[] messageBuffer = new byte[messageLength];
-            bytesRead = 0;
-            while (bytesRead < messageLength)
-            {
-                int r = await stdin.ReadAsync(messageBuffer.AsMemory(bytesRead, messageLength - bytesRead), ct);
-                if (r == 0) return;
-                bytesRead += r;
-            }
-
-            string requestJson = Encoding.UTF8.GetString(messageBuffer);
-
-            // 3. Process message
-            string responseJson = ProcessNativeMessage(requestJson, guardManager);
-
-            // 4. Send 4-byte length + UTF-8 payload to browser
-            byte[] responseBytes = Encoding.UTF8.GetBytes(responseJson);
-            byte[] outLength = BitConverter.GetBytes(responseBytes.Length);
-
-            await stdout.WriteAsync(outLength, ct);
-            await stdout.WriteAsync(responseBytes, ct);
-            await stdout.FlushAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            // Normal shutdown
+        }
+        catch (IOException)
+        {
+            // Browser closed native messaging pipe (broken pipe / tab or browser shutdown)
+        }
+        catch (ObjectDisposedException)
+        {
+            // Pipe already disposed during teardown
         }
     }
 
-    private static string ProcessNativeMessage(string requestJson, BrowserGuardManager guardManager)
+    private static readonly JsonSerializerOptions CaseInsensitiveJsonOpts = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
+    private static object BuildRulesUpdatePayload(BrowserGuardManager guardManager)
+    {
+        return new
+        {
+            type = "rules_update",
+            enabled = guardManager.Config.ExtensionEnabled,
+            blockYouTubeAds = guardManager.Config.BlockYouTubeAds,
+            blockYouTubeAnnotations = guardManager.Config.BlockYouTubeAnnotations,
+            blockYouTubeShorts = guardManager.Config.BlockYouTubeShorts && guardManager.Config.CustomRules.Any(r => r.Id == "yt-shorts" && r.Enabled),
+            placeholder = guardManager.Config.ShowInPagePlaceholder,
+            autoApprovePicker = guardManager.Config.AutoApproveElementPickerBlocks,
+            rulesJson = guardManager.ExportMv3DynamicRulesJson(),
+            customRules = guardManager.Config.CustomRules.Where(r => r.Enabled).Select(r =>
+            {
+                bool hasPattern = !string.IsNullOrWhiteSpace(r.Pattern);
+                bool hasCss = !string.IsNullOrWhiteSpace(r.CssSelector);
+                string videoId = "";
+                bool hasVideoId = hasPattern && BrowserGuardManager.TryExtractYouTubeVideoId(r.Pattern, out videoId);
+                bool isPageNavRule = hasPattern && (hasVideoId
+                    || string.Equals(r.ResourceType, "all", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(r.ResourceType, "main_frame", StringComparison.OrdinalIgnoreCase));
+
+                return new
+                {
+                    id = r.Id,
+                    pattern = r.Pattern,
+                    url = isPageNavRule ? r.Pattern : "",
+                    videoId = hasVideoId ? videoId : null,
+                    title = r.Title,
+                    action = r.Action.ToString().ToLowerInvariant(),
+                    resourceType = r.ResourceType,
+                    cssSelector = r.CssSelector,
+                    // Never send domain on URL/pattern rules so older/signed extensions never treat a single
+                    // picked YouTube video rule as a whole-domain block for youtube.com.
+                    domain = (!hasPattern && (hasCss || !string.IsNullOrWhiteSpace(r.Domain))) ? r.Domain : "",
+                    restoreBodyScroll = r.RestoreBodyScroll,
+                    source = r.Source
+                };
+            }).ToList()
+        };
+    }
+
+    internal static async Task<string> ProcessNativeMessageAsync(
+        string requestJson,
+        BrowserGuardManager guardManager,
+        CancellationToken ct)
     {
         try
         {
@@ -228,25 +304,7 @@ public static class BrowserExtensionHost
 
                 case "get_rules":
                     guardManager.Load();
-                    return JsonSerializer.Serialize(new
-                    {
-                        type = "rules_update",
-                        enabled = guardManager.Config.ExtensionEnabled,
-                        blockYouTubeAds = guardManager.Config.BlockYouTubeAds,
-                        blockYouTubeAnnotations = guardManager.Config.BlockYouTubeAnnotations,
-                        blockYouTubeShorts = guardManager.Config.BlockYouTubeShorts && guardManager.Config.CustomRules.Any(r => r.Id == "yt-shorts" && r.Enabled),
-                        placeholder = guardManager.Config.ShowInPagePlaceholder,
-                        autoApprovePicker = guardManager.Config.AutoApproveElementPickerBlocks,
-                        rulesJson = guardManager.ExportMv3DynamicRulesJson(),
-                        customRules = guardManager.Config.CustomRules.Where(r => r.Enabled).Select(r => new
-                        {
-                            id = r.Id,
-                            pattern = r.Pattern,
-                            title = r.Title,
-                            action = r.Action.ToString().ToLowerInvariant(),
-                            resourceType = r.ResourceType
-                        }).ToList()
-                    });
+                    return JsonSerializer.Serialize(BuildRulesUpdatePayload(guardManager));
 
                 case "toggle_rule":
                     if (root.TryGetProperty("id", out var idProp) && root.TryGetProperty("enabled", out var enProp))
@@ -281,6 +339,37 @@ public static class BrowserExtensionHost
                         title = pTitle,
                         pendingCount = guardManager.Config.PendingBlockRequests.Count
                     });
+
+                case "ai_investigate_ad":
+                {
+                    var bundleEl = root.TryGetProperty("bundle", out var bProp) ? bProp : root;
+                    var bundle = JsonSerializer.Deserialize<AdDiagnosticBundle>(bundleEl.GetRawText(), CaseInsensitiveJsonOpts)
+                                 ?? new AdDiagnosticBundle();
+
+                    guardManager.Load();
+                    var settings = new AppSettingsStore().Settings;
+                    var result = await AdCountermeasureInvestigator.InvestigateAndApplyAsync(
+                        bundle, guardManager, settings, ct: ct).ConfigureAwait(false);
+
+                    WindowsPipeSecurityHelper.TrySendSingleInstanceCommand("AI_AD_INVESTIGATION");
+
+                    return JsonSerializer.Serialize(new
+                    {
+                        type = "ai_investigate_ad_result",
+                        ok = true,
+                        classification = result.Classification.ToString(),
+                        ruleTitle = result.RuleTitle,
+                        cssSelector = result.CssSelector,
+                        networkBlockDomain = result.NetworkBlockDomain,
+                        networkBlockPattern = result.NetworkBlockPattern,
+                        restoreBodyScroll = result.RestoreBodyScroll,
+                        engineUsed = result.EngineUsed,
+                        identifiedSummary = result.IdentifiedSummary,
+                        actionTakenSummary = result.ActionTakenSummary,
+                        layoutRepairSummary = result.LayoutRepairSummary,
+                        rulesUpdate = BuildRulesUpdatePayload(guardManager)
+                    });
+                }
 
                 default:
                     return JsonSerializer.Serialize(new { type = "unknown", received = type });

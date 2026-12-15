@@ -167,9 +167,17 @@ public static class ProtocolDissectors
         int dstPort = BinaryPrimitives.ReadUInt16BigEndian(tcpSpan.Slice(2, 2));
         uint seq = BinaryPrimitives.ReadUInt32BigEndian(tcpSpan.Slice(4, 4));
         uint ack = BinaryPrimitives.ReadUInt32BigEndian(tcpSpan.Slice(8, 4));
+        ushort windowSize = BinaryPrimitives.ReadUInt16BigEndian(tcpSpan.Slice(14, 2));
 
         int dataOffset = (tcpSpan[12] >> 4) * 4;
         if (dataOffset < 20 || dataOffset > tcpSpan.Length) dataOffset = 20;
+
+        int? windowScaleShift = null;
+        int? mss = null;
+        if (dataOffset > 20)
+        {
+            ParseTcpOptions(tcpSpan.Slice(20, dataOffset - 20), ref windowScaleShift, ref mss);
+        }
 
         byte flags = tcpSpan[13];
         var flagParts = new List<string>(4);
@@ -183,6 +191,31 @@ public static class ProtocolDissectors
 
         var appPayload = tcpSpan.Slice(dataOffset);
         int payloadLen = appPayload.Length;
+        byte[] capturedBytes = fullBuffer.Slice(0, Math.Min(fullBuffer.Length, 65536)).ToArray();
+
+        CapturedPacket CreateTcpPacket(PacketProtocol proto, string protoDisplay, string? hostOrSni, string info) => new()
+        {
+            Id = packetId,
+            Timestamp = timestamp,
+            Protocol = proto,
+            ProtocolDisplay = protoDisplay,
+            SourceAddress = srcIp,
+            SourcePort = srcPort,
+            DestinationAddress = dstIp,
+            DestinationPort = dstPort,
+            TotalLength = totalLen,
+            PayloadLength = payloadLen,
+            IsInbound = isInbound,
+            TcpFlags = flagsDisplay,
+            TcpSequenceNumber = seq,
+            TcpAckNumber = ack,
+            TcpWindowSize = windowSize,
+            TcpWindowScaleShift = windowScaleShift,
+            TcpMss = mss,
+            HostOrSni = hostOrSni,
+            Info = info,
+            RawData = capturedBytes
+        };
 
         // Try higher-layer dissectors (TLS, HTTP, DNS)
         if (payloadLen > 0)
@@ -190,51 +223,17 @@ public static class ProtocolDissectors
             // 1. TLS ClientHello SNI
             if (TryDissectTlsClientHello(appPayload, out string? sni))
             {
-                return new CapturedPacket
-                {
-                    Id = packetId,
-                    Timestamp = timestamp,
-                    Protocol = PacketProtocol.Tls,
-                    ProtocolDisplay = "TLS",
-                    SourceAddress = srcIp,
-                    SourcePort = srcPort,
-                    DestinationAddress = dstIp,
-                    DestinationPort = dstPort,
-                    TotalLength = totalLen,
-                    PayloadLength = payloadLen,
-                    IsInbound = isInbound,
-                    TcpFlags = flagsDisplay,
-                    HostOrSni = sni,
-                    Info = $"TLS ClientHello (SNI: {sni})",
-                    RawData = fullBuffer.Slice(0, Math.Min(fullBuffer.Length, 256)).ToArray()
-                };
+                return CreateTcpPacket(PacketProtocol.Tls, "TLS", sni, $"TLS ClientHello (SNI: {sni})");
             }
 
             // 2. HTTP Request / Response
             if (TryDissectHttp(appPayload, out string httpMethod, out string httpHost, out string httpUri))
             {
-                string info = !string.IsNullOrEmpty(httpHost) 
-                    ? $"HTTP {httpMethod} http://{httpHost}{httpUri}" 
+                string info = !string.IsNullOrEmpty(httpHost)
+                    ? $"HTTP {httpMethod} http://{httpHost}{httpUri}"
                     : $"HTTP {httpMethod} {httpUri}";
 
-                return new CapturedPacket
-                {
-                    Id = packetId,
-                    Timestamp = timestamp,
-                    Protocol = PacketProtocol.Http,
-                    ProtocolDisplay = "HTTP",
-                    SourceAddress = srcIp,
-                    SourcePort = srcPort,
-                    DestinationAddress = dstIp,
-                    DestinationPort = dstPort,
-                    TotalLength = totalLen,
-                    PayloadLength = payloadLen,
-                    IsInbound = isInbound,
-                    TcpFlags = flagsDisplay,
-                    HostOrSni = httpHost,
-                    Info = info,
-                    RawData = fullBuffer.Slice(0, Math.Min(fullBuffer.Length, 256)).ToArray()
-                };
+                return CreateTcpPacket(PacketProtocol.Http, "HTTP", httpHost, info);
             }
 
             // 3. DNS over TCP (Port 53 or 853)
@@ -244,51 +243,58 @@ public static class ProtocolDissectors
                 var dnsSpan = appPayload.Slice(2);
                 if (TryDissectDns(dnsSpan, out string dnsQuery, out bool isDnsResp, out int qtype))
                 {
-                    string info = isDnsResp 
-                        ? $"DNS (TCP) Response: {dnsQuery}" 
+                    string info = isDnsResp
+                        ? $"DNS (TCP) Response: {dnsQuery}"
                         : $"DNS (TCP) Query: {dnsQuery} ({FormatQType(qtype)})";
 
-                    return new CapturedPacket
-                    {
-                        Id = packetId,
-                        Timestamp = timestamp,
-                        Protocol = PacketProtocol.Dns,
-                        ProtocolDisplay = "DNS-TCP",
-                        SourceAddress = srcIp,
-                        SourcePort = srcPort,
-                        DestinationAddress = dstIp,
-                        DestinationPort = dstPort,
-                        TotalLength = totalLen,
-                        PayloadLength = payloadLen,
-                        IsInbound = isInbound,
-                        TcpFlags = flagsDisplay,
-                        HostOrSni = dnsQuery,
-                        Info = info,
-                        RawData = fullBuffer.Slice(0, Math.Min(fullBuffer.Length, 256)).ToArray()
-                    };
+                    return CreateTcpPacket(PacketProtocol.Dns, "DNS-TCP", dnsQuery, info);
                 }
+            }
+
+            // 4. Windows SMB2 / SMB3 (Port 445 or NetBIOS/SMB magic)
+            if (SpecializedDissectors.TryDissectSmb(appPayload, srcPort, dstPort, out var smbSpec) && smbSpec is not null)
+            {
+                return CreateTcpPacket(smbSpec.Protocol, smbSpec.ProtocolDisplay, smbSpec.HostOrTarget, smbSpec.Summary);
+            }
+
+            // 5. Database Protocols (SQL Server TDS :1433, MySQL :3306, PostgreSQL :5432)
+            if (SpecializedDissectors.TryDissectDatabase(appPayload, srcPort, dstPort, out var sqlSpec) && sqlSpec is not null)
+            {
+                return CreateTcpPacket(sqlSpec.Protocol, sqlSpec.ProtocolDisplay, sqlSpec.HostOrTarget, sqlSpec.Summary);
             }
         }
 
         // Generic TCP Packet
-        string defaultInfo = $"TCP {srcPort} -> {dstPort} {flagsDisplay} Seq={seq} Ack={ack} Len={payloadLen}";
-        return new CapturedPacket
+        string defaultInfo = $"TCP {srcPort} -> {dstPort} {flagsDisplay} Seq={seq} Ack={ack} Win={windowSize} Len={payloadLen}";
+        return CreateTcpPacket(PacketProtocol.Tcp, "TCP", null, defaultInfo);
+    }
+
+    private static void ParseTcpOptions(ReadOnlySpan<byte> options, ref int? windowScaleShift, ref int? mss)
+    {
+        int i = 0;
+        while (i < options.Length)
         {
-            Id = packetId,
-            Timestamp = timestamp,
-            Protocol = PacketProtocol.Tcp,
-            ProtocolDisplay = "TCP",
-            SourceAddress = srcIp,
-            SourcePort = srcPort,
-            DestinationAddress = dstIp,
-            DestinationPort = dstPort,
-            TotalLength = totalLen,
-            PayloadLength = payloadLen,
-            IsInbound = isInbound,
-            TcpFlags = flagsDisplay,
-            Info = defaultInfo,
-            RawData = fullBuffer.Slice(0, Math.Min(fullBuffer.Length, 256)).ToArray()
-        };
+            byte kind = options[i];
+            if (kind == 0) break; // EOL
+            if (kind == 1)        // NOP
+            {
+                i++;
+                continue;
+            }
+            if (i + 1 >= options.Length) break;
+            byte optLen = options[i + 1];
+            if (optLen < 2 || i + optLen > options.Length) break;
+
+            if (kind == 2 && optLen == 4)
+            {
+                mss = BinaryPrimitives.ReadUInt16BigEndian(options.Slice(i + 2, 2));
+            }
+            else if (kind == 3 && optLen == 3)
+            {
+                windowScaleShift = Math.Min((int)options[i + 2], 14);
+            }
+            i += optLen;
+        }
     }
 
     private static CapturedPacket DissectUdp(
@@ -329,6 +335,28 @@ public static class ProtocolDissectors
                     RawData = fullBuffer.Slice(0, Math.Min(fullBuffer.Length, 256)).ToArray()
                 };
             }
+        }
+
+        // 2. VoIP RTP (RFC 3550) Audio / Media Stream
+        if (SpecializedDissectors.TryDissectRtp(appPayload, srcPort, dstPort, out _, out var rtpSpec) && rtpSpec is not null)
+        {
+            return new CapturedPacket
+            {
+                Id = packetId,
+                Timestamp = timestamp,
+                Protocol = rtpSpec.Protocol,
+                ProtocolDisplay = rtpSpec.ProtocolDisplay,
+                SourceAddress = srcIp,
+                SourcePort = srcPort,
+                DestinationAddress = dstIp,
+                DestinationPort = dstPort,
+                TotalLength = totalLen,
+                PayloadLength = payloadLen,
+                IsInbound = isInbound,
+                HostOrSni = rtpSpec.HostOrTarget,
+                Info = rtpSpec.Summary,
+                RawData = fullBuffer.Slice(0, Math.Min(fullBuffer.Length, 4096)).ToArray()
+            };
         }
 
         // Generic UDP Packet

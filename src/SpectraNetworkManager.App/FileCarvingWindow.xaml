@@ -1,0 +1,149 @@
+<Window x:Class="SpectraNetworkManager.Ui.FileCarvingWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="SpectraNetworkManager — File Carving &amp; Stream Object Extraction"
+        Width="1200" Height="760" MinWidth="900" MinHeight="560"
+        WindowStartupLocation="CenterOwner"
+        Icon="app.ico"
+        Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="Segoe UI">
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Row 0: Header & Global Actions -->
+        <DockPanel Grid.Row="0" Margin="0,0,0,8">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="ExportAllBtn" Content="📁 Export Filtered Objects..." Padding="10,4" Margin="0,0,8,0"
+                        Foreground="{StaticResource Amber}" Click="OnExportAllClick"
+                        ToolTip="Export non-executable carved assets (or all selected files) to a target folder."/>
+                <Button x:Name="RescanBtn" Content="🔄 Rescan Buffer" Padding="10,4" FontWeight="SemiBold"
+                        Foreground="{StaticResource Cyan}" Click="OnRescanClick"
+                        ToolTip="Re-carve all unencrypted HTTP responses and binary signatures from the current packet buffer."/>
+            </StackPanel>
+
+            <StackPanel>
+                <TextBlock Text="🗂️ FILE CARVING &amp; STREAM OBJECT EXTRACTION" FontSize="15" FontWeight="Bold" FontFamily="Bahnschrift" Foreground="{StaticResource Cyan}"/>
+                <TextBlock x:Name="CarverSubtitleText" Text="Extracts transferred images, web assets, archives, and PE executables directly from TCP streams with instant SHA-256 VirusTotal hashing."
+                           FontSize="11.5" Foreground="{StaticResource Muted}" Margin="0,2,0,0"/>
+            </StackPanel>
+        </DockPanel>
+
+        <!-- Row 1: Filter Bar & KPIs -->
+        <Border Grid.Row="1" Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10,7" Margin="0,0,0,8">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="3" Padding="8,3" Margin="0,0,6,0">
+                        <TextBlock x:Name="CarverCountBadge" Text="Objects: 0" FontSize="11" FontWeight="Bold" Foreground="{StaticResource Cyan}"/>
+                    </Border>
+                    <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="3" Padding="8,3">
+                        <TextBlock x:Name="CarverExecBadge" Text="High-Risk Binaries: 0" FontSize="11" FontWeight="Bold" Foreground="{StaticResource Magenta}"/>
+                    </Border>
+                </StackPanel>
+
+                <WrapPanel VerticalAlignment="Center">
+                    <TextBlock Text="Category:" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="11.5"/>
+                    <ComboBox x:Name="CategoryFilterCombo" Width="210" Height="26" Margin="0,0,12,0" SelectedIndex="0" SelectionChanged="OnFilterChanged">
+                        <ComboBoxItem Content="All Extracted Objects"/>
+                        <ComboBoxItem Content="🖼️ Images (PNG / JPEG / WEBP / GIF)"/>
+                        <ComboBoxItem Content="🌐 Web Assets (HTML / JS / CSS / JSON)"/>
+                        <ComboBoxItem Content="⚠️ Executables &amp; Archives (EXE / MSI / ZIP)"/>
+                    </ComboBox>
+
+                    <TextBox x:Name="SearchBox" Width="220" Height="26" VerticalContentAlignment="Center" Margin="0,0,12,0"
+                             TextChanged="OnSearchTextChanged" ToolTip="Search by filename, host, extension, process, or SHA-256 hash."/>
+
+                    <CheckBox x:Name="ScanAllStreamsCheck" Content="Scan Entire Capture Buffer" VerticalAlignment="Center" IsChecked="True"
+                              Checked="OnScopeChanged" Unchecked="OnScopeChanged"
+                              ToolTip="Uncheck when launched from a single packet to restrict carving to that TCP stream only."/>
+                </WrapPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Row 2: Objects List (Left) + Forensic Inspector & Preview (Right) -->
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.25*"/>
+                <ColumnDefinition Width="8"/>
+                <ColumnDefinition Width="1*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Left Grid -->
+            <DataGrid x:Name="CarvedObjectsGrid" Grid.Column="0" ItemsSource="{Binding FilteredObjects}" SelectionMode="Single" SelectionChanged="OnSelectionChanged">
+                <DataGrid.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem Header="🛡️ Audit SHA-256 on VirusTotal" Click="OnVirusTotalClick" Foreground="{StaticResource Cyan}" FontWeight="SemiBold"/>
+                        <MenuItem Header="✨ Triage Object with Spectra AI" Click="OnTriageWithAiClick" Foreground="{StaticResource MenuBlue}"/>
+                        <Separator/>
+                        <MenuItem Header="📋 Copy SHA-256 Hash" Click="OnCopySha256Click"/>
+                        <MenuItem Header="💾 Save Extracted File..." Click="OnSaveFileClick"/>
+                    </ContextMenu>
+                </DataGrid.ContextMenu>
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="#" Binding="{Binding Index, Mode=OneWay}" Width="40"/>
+                    <DataGridTextColumn Header="CATEGORY" Binding="{Binding CategoryBadge, Mode=OneWay}" Width="125" FontWeight="SemiBold"/>
+                    <DataGridTextColumn Header="SUGGESTED FILENAME" Binding="{Binding SuggestedFileName, Mode=OneWay}" Width="170" Foreground="{StaticResource Cyan}"/>
+                    <DataGridTextColumn Header="EXT" Binding="{Binding Extension, Mode=OneWay}" Width="55" FontFamily="Consolas"/>
+                    <DataGridTextColumn Header="SIZE" Binding="{Binding SizeDisplay, Mode=OneWay}" Width="80" FontFamily="Consolas"/>
+                    <DataGridTextColumn Header="HOST / SOURCE" Binding="{Binding HostOrSni, Mode=OneWay}" Width="140"/>
+                    <DataGridTextColumn Header="PROCESS" Binding="{Binding ProcessDisplay, Mode=OneWay}" Width="125"/>
+                    <DataGridTextColumn Header="SHA-256 HASH" Binding="{Binding Sha256, Mode=OneWay}" Width="*" FontFamily="Consolas" Foreground="{StaticResource Muted}"/>
+                </DataGrid.Columns>
+            </DataGrid>
+
+            <GridSplitter Grid.Column="1" Width="8" HorizontalAlignment="Stretch" Background="Transparent"
+                          ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"/>
+
+            <!-- Right Forensic Inspector & Preview -->
+            <Border Grid.Column="2" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="12">
+                <DockPanel>
+                    <!-- Top Warning for Executables -->
+                    <Border x:Name="ExecWarningBanner" DockPanel.Dock="Top" Background="#2B1220" BorderBrush="{StaticResource Red}" BorderThickness="1"
+                            CornerRadius="4" Padding="8,6" Margin="0,0,0,8" Visibility="Collapsed">
+                        <TextBlock Text="⚠️ Executable / Installer Detected (MZ/PE or OLE2/MSI)! Audit the SHA-256 hash on VirusTotal or Spectra AI BEFORE saving or executing this file."
+                                   Foreground="{StaticResource Red}" FontSize="11" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                    </Border>
+
+                    <!-- Metadata Header -->
+                    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <TextBlock x:Name="InspectorTitleText" Text="Select a carved object to inspect" FontSize="14" FontWeight="Bold" Foreground="{StaticResource Cyan}" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="InspectorMetaText" Text="No object selected." FontSize="11.5" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,3,0,6"/>
+
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="SHA-256:" Foreground="{StaticResource Muted}" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <TextBox x:Name="InspectorShaBox" Grid.Column="1" IsReadOnly="True" FontFamily="Consolas" FontSize="11"
+                                     Background="#0D1119" Foreground="{StaticResource Amber}" BorderBrush="{StaticResource Line}" Padding="6,3" Text="-"/>
+                        </Grid>
+
+                        <WrapPanel>
+                            <Button x:Name="VirusTotalBtn" Content="🛡️ VirusTotal Hash Audit" Padding="10,4" Margin="0,0,6,4" IsEnabled="False"
+                                    Foreground="{StaticResource Cyan}" FontWeight="SemiBold" Click="OnVirusTotalClick"
+                                    ToolTip="Query this file's SHA-256 hash directly on VirusTotal without touching your disk."/>
+                            <Button x:Name="SpectraAiBtn" Content="✨ Triage with Spectra AI" Padding="10,4" Margin="0,0,6,4" IsEnabled="False"
+                                    Foreground="{StaticResource Magenta}" FontWeight="SemiBold" Click="OnTriageWithAiClick"
+                                    ToolTip="Send carved file telemetry &amp; snippet/hash to Spectra AI for deep threat assessment."/>
+                            <Button x:Name="CopyShaBtn" Content="📋 Copy SHA-256" Padding="10,4" Margin="0,0,6,4" IsEnabled="False" Click="OnCopySha256Click"/>
+                            <Button x:Name="SaveObjBtn" Content="💾 Save Object..." Padding="10,4" Margin="0,0,0,4" IsEnabled="False" Click="OnSaveFileClick"/>
+                        </WrapPanel>
+                    </StackPanel>
+
+                    <!-- Preview Host -->
+                    <Border Background="#0D1119" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="8">
+                        <Grid>
+                            <Image x:Name="ImagePreviewControl" Stretch="Uniform" Visibility="Collapsed" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBox x:Name="TextOrHexPreviewBox" IsReadOnly="True" FontFamily="Consolas" FontSize="11.5" Foreground="{StaticResource Text}"
+                                     Background="Transparent" BorderThickness="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                                     TextWrapping="NoWrap" Text="Select a carved image, web asset, archive, or binary payload to preview safely in memory."/>
+                        </Grid>
+                    </Border>
+                </DockPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

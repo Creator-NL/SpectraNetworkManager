@@ -1,0 +1,211 @@
+/* ═══ SPECTRA GGUF EDITOR STYLES ═══ */
+
+@import url('./SpectraUI.css');
+
+/* Inherit base variables and styling from SpectraUI.css, then override/add specifics for Editor */
+
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-dark);
+  color: var(--text-main);
+  font-family: var(--font-main);
+  overflow-x: hidden;
+  overflow-y: auto; /* Allow scrolling if window gets too small */
+}
+
+/* Override SpectraUI grid to maintain the 3-column editor layout */
+main.main-grid {
+  grid-template-columns: 220px minmax(0, 1fr) 320px !important;
+}
+
+.col {
+  min-width: 0; /* Prevent grid blowout from long text */
+}
+
+@media(max-width: 1100px) {
+  main.main-grid {
+    grid-template-columns: 200px minmax(0, 1fr) 280px !important;
+  }
+  .col-right {
+    grid-column: auto !important;
+    display: flex !important;
+  }
+}
+
+@media(max-width: 900px) {
+  main.main-grid {
+    grid-template-columns: 1fr !important;
+  }
+  .kv-list {
+    height: 400px; /* fixed height when stacked */
+  }
+}
+
+.kv-list-header {
+  display: flex;
+  padding: 10px 16px;
+  background: rgba(0, 243, 255, 0.05);
+  border-bottom: 1px solid rgba(0, 243, 255, 0.2);
+  font-family: var(--font-header);
+  font-size: 13px;
+  letter-spacing: 1px;
+  color: var(--cyan);
+}
+
+.kv-col-key { flex: 2; padding-right: 10px; overflow: hidden; text-overflow: ellipsis; }
+.kv-col-type { flex: 0 0 80px; padding-right: 10px; color: var(--magenta); }
+.kv-col-val { 
+  flex: 3; 
+  padding-right: 10px; 
+  white-space: pre-wrap; 
+  word-break: break-all;
+  max-height: 300px;
+  overflow-y: auto;
+  line-height: 1.4;
+}
+.kv-col-act { flex: 0 0 60px; text-align: right; }
+
+/* Custom scrollbar for inner value fields */
+.kv-col-val::-webkit-scrollbar { width: 3px; }
+.kv-col-val::-webkit-scrollbar-track { background: transparent; }
+.kv-col-val::-webkit-scrollbar-thumb { background: rgba(0, 243, 255, 0.3); border-radius: 2px; }
+
+.kv-list {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  height: calc(100vh - 240px); /* Fill remaining space */
+}
+
+/* Custom Scrollbar for KV list */
+.kv-list::-webkit-scrollbar { width: 4px; }
+.kv-list::-webkit-scrollbar-track { background: rgba(0, 0, 0, 0.5); }
+.kv-list::-webkit-scrollbar-thumb { background: var(--cyan); border-radius: 2px; }
+
+.kv-item {
+  display: flex;
+  padding: 12px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  transition: background 0.2s;
+  align-items: flex-start;
+}
+
+.kv-item:hover {
+  background: rgba(0, 243, 255, 0.05);
+}
+
+.kv-item.modified {
+  background: rgba(255, 0, 255, 0.05);
+  border-left: 2px solid var(--magenta);
+}
+
+.kv-item .kv-col-val {
+  color: rgba(255, 255, 255, 0.85);
+  cursor: text;
+}
+
+.kv-item .kv-col-val:hover {
+  color: #fff;
+}
+
+/* File Stats */
+.stat-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 8px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.stat-label {
+  color: var(--cyan);
+}
+
+.stat-value {
+  color: #fff;
+  font-weight: bold;
+}
+
+/* Modal */
+.modal-overlay {
+  position: fixed;
+  top: 0; left: 0; width: 100vw; height: 100vh;
+  background: rgba(0, 0, 0, 0.8);
+  backdrop-filter: blur(4px);
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 1;
+  transition: opacity 0.3s;
+}
+
+.modal-overlay.hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.modal-box {
+  background: var(--bg-panel);
+  border: 1px solid var(--cyan);
+  box-shadow: 0 0 20px rgba(0, 243, 255, 0.1);
+  width: 400px;
+  display: flex;
+  flex-direction: column;
+}
+
+.modal-header {
+  padding: 12px 16px;
+  background: rgba(0, 243, 255, 0.1);
+  font-family: var(--font-header);
+  font-weight: 700;
+  color: var(--cyan);
+  border-bottom: 1px solid rgba(0, 243, 255, 0.3);
+}
+
+.modal-body {
+  padding: 20px;
+}
+
+.modal-footer {
+  padding: 12px 16px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.neon-textarea {
+  background: rgba(0, 0, 0, 0.5);
+  border: 1px solid rgba(0, 243, 255, 0.3);
+  color: #fff;
+  font-family: var(--font-mono);
+  padding: 10px;
+  outline: none;
+  resize: vertical;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.neon-textarea:focus {
+  border-color: var(--cyan);
+  box-shadow: 0 0 8px rgba(0, 243, 255, 0.3);
+}
+
+.neon-select {
+  background: rgba(0, 0, 0, 0.5);
+  border: 1px solid rgba(0, 243, 255, 0.3);
+  color: #fff;
+  font-family: var(--font-mono);
+  padding: 10px;
+  outline: none;
+  appearance: none;
+}
+
+.neon-select option {
+  background: var(--bg-dark);
+  color: #fff;
+}

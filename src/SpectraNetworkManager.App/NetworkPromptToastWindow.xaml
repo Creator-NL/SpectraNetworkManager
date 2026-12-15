@@ -35,7 +35,7 @@
             <DockPanel Grid.Row="0" Margin="0,0,0,10">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="⚡ " FontSize="14" Foreground="{StaticResource Cyan}" VerticalAlignment="Center"/>
-                    <TextBlock Text="NETWORK PROMPT" FontSize="13" FontWeight="Bold" FontFamily="Bahnschrift"
+                    <TextBlock x:Name="HeaderTitleText" Text="NETWORK PROMPT" FontSize="13" FontWeight="Bold" FontFamily="Bahnschrift"
                                Foreground="{StaticResource Cyan}" VerticalAlignment="Center"/>
                     <Border x:Name="QueueBadge" Visibility="Collapsed" Margin="10,0,0,0" Padding="6,1"
                             Background="{StaticResource Selected}" BorderBrush="{StaticResource Magenta}" BorderThickness="1" CornerRadius="3">
@@ -60,23 +60,40 @@
                         CornerRadius="4" Padding="10,8" Margin="0,0,0,4">
                     <StackPanel>
                         <DockPanel Margin="0,0,0,4">
-                            <TextBlock Text="Destination: " FontSize="11" Foreground="{StaticResource Muted}" Width="75"/>
+                            <TextBlock x:Name="Field1LabelText" Text="Destination: " FontSize="11" Foreground="{StaticResource Muted}" Width="86"/>
                             <TextBlock x:Name="DestinationText" Text="142.250.190.46:443" FontSize="12" FontWeight="SemiBold"
-                                       Foreground="{StaticResource Cyan}" TextTrimming="CharacterEllipsis"/>
+                                       Foreground="{StaticResource Cyan}" TextWrapping="Wrap"/>
+                        </DockPanel>
+                        <DockPanel x:Name="WhoisRow" Margin="0,0,0,4" Visibility="Collapsed">
+                            <TextBlock Text="WHOIS / Owner: " FontSize="11" Foreground="{StaticResource Muted}" Width="86" VerticalAlignment="Top"/>
+                            <Button x:Name="WhoisDetailsButton" Content="🔍 WHOIS" DockPanel.Dock="Right"
+                                    Margin="6,0,0,0" Padding="7,1" FontSize="10.5" FontWeight="SemiBold"
+                                    Foreground="{StaticResource Purple}" VerticalAlignment="Top"
+                                    ToolTip="Inspect full WHOIS / RDAP registration details for this IP"
+                                    Click="OnWhoisDetailsClick"/>
+                            <TextBlock x:Name="WhoisText" Text="Looking up owner..." FontSize="11" FontWeight="SemiBold"
+                                       Foreground="{StaticResource Amber}" TextWrapping="Wrap" VerticalAlignment="Center"/>
                         </DockPanel>
                         <DockPanel>
-                            <TextBlock Text="Signer: " FontSize="11" Foreground="{StaticResource Muted}" Width="75"/>
+                            <TextBlock x:Name="Field2LabelText" Text="Signer: " FontSize="11" Foreground="{StaticResource Muted}" Width="86"/>
                             <TextBlock x:Name="SignerText" Text="Checking..." FontSize="11"
-                                       Foreground="{StaticResource Text}" TextTrimming="CharacterEllipsis"/>
+                                       Foreground="{StaticResource Text}" TextWrapping="Wrap"/>
                         </DockPanel>
                     </StackPanel>
                 </Border>
 
                 <TextBlock x:Name="WarningText" Text="⚠️ WARNING: Digital signature is not valid!"
                            Foreground="{StaticResource Magenta}" FontWeight="SemiBold" FontSize="11" Margin="0,4,0,0"
-                           Visibility="Collapsed"/>
-                <TextBlock Text="🔎 Double-click prompt to open SpectraNetworkManager and inspect"
-                           Foreground="{StaticResource Muted}" FontSize="10" Margin="0,4,0,0"/>
+                           TextWrapping="Wrap" Visibility="Collapsed"/>
+                <DockPanel Margin="0,6,0,0">
+                    <Button x:Name="InvestigateAiButton" Content="✨ Investigate AI" DockPanel.Dock="Right"
+                            Margin="8,0,0,0" Padding="9,2" FontSize="11" FontWeight="SemiBold"
+                            Foreground="{StaticResource Purple}" BorderBrush="{StaticResource Purple}"
+                            ToolTip="Escalate this program to Spectra AI for deep forensic &amp; behavioral analysis before allowing or blocking it."
+                            Click="OnInvestigateAiClick"/>
+                    <TextBlock Text="🔎 Double-click prompt to open and inspect"
+                               Foreground="{StaticResource Muted}" FontSize="10" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
             </StackPanel>
 
             <!-- Actions -->

@@ -18,6 +18,7 @@ if (args.Contains("--test-m3", StringComparer.OrdinalIgnoreCase)) return RunMile
 if (args.Contains("--test-m4", StringComparer.OrdinalIgnoreCase)) return await RunMilestone4SelfTestAsync();
 if (args.Contains("--test-m5", StringComparer.OrdinalIgnoreCase)) return RunMilestone5SelfTest();
 if (args.Contains("--test-m6", StringComparer.OrdinalIgnoreCase)) return await RunMilestone6SelfTestAsync();
+if (OperatingSystem.IsWindows() && args.Contains("--test-gpu", StringComparer.OrdinalIgnoreCase)) return RunGpuTest();
 
 if (!OperatingSystem.IsWindows())
 {
@@ -437,7 +438,7 @@ int RunMilestone3SelfTest()
     if (!ProtectedPrograms.IsProtected(sys32))
         throw new InvalidOperationException("svchost.exe must be flagged as protected system component");
 
-    string userApp = @"C:\Users\Creator\AppData\Local\Programs\SampleApp\SampleApp.exe";
+    string userApp = @"C:\Users\User\AppData\Local\Programs\SampleApp\SampleApp.exe";
     if (ProtectedPrograms.IsProtected(userApp))
         throw new InvalidOperationException("User application should NOT be flagged as protected system component");
 
@@ -747,6 +748,27 @@ async Task<int> RunMilestone6SelfTestAsync()
     Console.WriteLine("  [OK] LocalizationManager: English ('Connections') & Nederlands ('Verbindingen') dynamic translation verified.");
 
     Console.WriteLine("ALL MILESTONE 6 SELF-TESTS PASSED SUCCESSFULLY.");
+    return 0;
+}
+
+[System.Runtime.Versioning.SupportedOSPlatform("windows")]
+static int RunGpuTest()
+{
+    if (!OperatingSystem.IsWindows()) return 0;
+
+    Console.WriteLine("=== Testing WindowsSysMonProvider Full Suite ===");
+    var provider = new SpectraNetworkManager.Platform.Windows.SysMon.WindowsSysMonProvider();
+    var cpu = provider.GetCpuMetrics();
+    var mem = provider.GetMemoryMetrics();
+    var vram = provider.GetVramMetrics();
+    var selfInfo = provider.GetProcessDetailedInfo(Environment.ProcessId, "SpectraNetworkManager.Spike");
+
+    Console.WriteLine($"CPU: {cpu.ProcessorName} | Procs={cpu.ProcessCount}, Threads={cpu.ThreadCount}, Handles={cpu.HandleCount}");
+    Console.WriteLine($"RAM Used={mem.UsedPhysicalBytes / (1024.0*1024*1024):F2} GB | ProcSum={mem.TotalProcessWorkingSetBytes / (1024.0*1024*1024):F2} GB | Overhead={mem.KernelAndDriverOverheadBytes / (1024.0*1024*1024):F2} GB");
+    Console.WriteLine($"RAM Top Individual={mem.TopRamProcesses.Count}, Grouped={mem.GroupedRamProcesses.Count}");
+    Console.WriteLine($"GPU: {vram.GpuName} | Dedicated Used={vram.DedicatedUsedBytes / (1024.0 * 1024.0 * 1024.0):F2} / {vram.DedicatedVideoMemoryBytes / (1024.0 * 1024.0 * 1024.0):F2} GB | Temp={vram.TemperatureCelsius}°C");
+    Console.WriteLine($"Inspector Self: {selfInfo.ProcessName} (PID {selfInfo.ProcessId}) | WS={selfInfo.WorkingSetMb:F1} MB | Modules={selfInfo.LoadedKeyModules}");
+
     return 0;
 }
 

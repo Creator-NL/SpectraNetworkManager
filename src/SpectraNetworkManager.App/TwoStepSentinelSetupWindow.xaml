@@ -1,0 +1,136 @@
+<Window x:Class="SpectraNetworkManager.Ui.TwoStepSentinelSetupWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Spectra AI // 2-Step Sentinel Setup &amp; Hardware Guide"
+        Width="740" Height="700" MinWidth="640" MinHeight="560"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" ResizeMode="CanResizeWithGrip"
+        Icon="app.ico"
+        Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="Segoe UI">
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Top Title Bar -->
+        <Border Grid.Row="0" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="6" Padding="14,10" Margin="0,0,0,12">
+            <DockPanel LastChildFill="True">
+                <Border DockPanel.Dock="Right" Background="#2200E5FF" BorderBrush="{StaticResource Cyan}" BorderThickness="1" CornerRadius="4" Padding="8,4" VerticalAlignment="Center" Margin="12,0,0,0">
+                    <TextBlock Text="🛡️ TIER 1 (GATEKEEPER) + TIER 2 (SPECIALIST)" FontSize="10" FontWeight="Bold" Foreground="{StaticResource Cyan}"/>
+                </Border>
+                <StackPanel VerticalAlignment="Center">
+                    <WrapPanel>
+                        <TextBlock Text="🛡️ 2-STEP SENTINEL ARCHITECTURE" FontSize="15" FontWeight="Bold" FontFamily="Bahnschrift" Foreground="{StaticResource Cyan}"/>
+                        <TextBlock Text="  //  Intelligent AI Triage" FontSize="11" Foreground="{StaticResource Magenta}" VerticalAlignment="Bottom" Margin="0,0,0,2"/>
+                    </WrapPanel>
+                    <TextBlock Text="Hierarchical multi-agent defense: ultra-fast screening with deep neural escalation on anomalies."
+                               FontSize="11" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Main Body: Explanation + Hardware Guide + Model Selectors -->
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="0,0,0,12">
+            <StackPanel>
+                <!-- Architectural Explanation Card -->
+                <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="6" Padding="14" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock Text="HOW THE 2-STEP SENTINEL WORKS" FontSize="11" FontWeight="Bold" Foreground="{StaticResource Cyan}" FontFamily="Bahnschrift" Margin="0,0,0,8"/>
+                        <TextBlock FontSize="12" Foreground="{StaticResource Text}" TextWrapping="Wrap" LineHeight="18" Margin="0,0,0,8"
+                                   Text="Instead of waking up a large 14B model for every single background Windows connection or updater, the 2-Step system uses an ultra-compact Small Language Model (SLM) as your dedicated Gatekeeper:"/>
+                        
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <Border Grid.Column="0" Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10" Margin="0,0,6,0">
+                                <StackPanel>
+                                    <TextBlock Text="⚡ STEP 1: THE GATEKEEPER" FontWeight="Bold" FontSize="11" Foreground="{StaticResource Cyan}" Margin="0,0,0,4"/>
+                                    <TextBlock FontSize="11" Foreground="{StaticResource Muted}" TextWrapping="Wrap"
+                                               Text="Rapidly screens process paths, Authenticode digital signatures, and socket telemetry in milliseconds (&lt;30ms). Passes 99%+ of normal software with zero GPU spin-up."/>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Grid.Column="1" Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10" Margin="6,0,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="🚀 STEP 2: THE SPECIALIST" FontWeight="Bold" FontSize="11" Foreground="{StaticResource Magenta}" Margin="0,0,0,4"/>
+                                    <TextBlock FontSize="11" Foreground="{StaticResource Muted}" TextWrapping="Wrap"
+                                               Text="The moment an anomaly or threat is detected, it auto-wakes your heavy 14B Specialist for deep PE analysis, risk scoring (0–100), and 5-stage quarantine advice."/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- Hardware Guide Card: Why the Running Model Needs to Be Small -->
+                <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="6" Padding="14" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock Text="💡 WHY THE GATEKEEPER MODEL MUST BE SMALL ON MOST COMPUTERS" FontSize="11" FontWeight="Bold" Foreground="{StaticResource Amber}" FontFamily="Bahnschrift" Margin="0,0,0,8"/>
+                        <TextBlock FontSize="11" Foreground="{StaticResource Text}" TextWrapping="Wrap" LineHeight="17" Margin="0,0,0,8"
+                                   Text="Keeping a large 14B model loaded in memory 24/7 consumes ~11.5 GB of GPU VRAM. On computers with 8GB to 16GB of VRAM, this starves 3D games, video editors, and browser hardware acceleration, causing thermal heat and fan noise."/>
+                        
+                        <TextBlock FontSize="11" Foreground="{StaticResource Text}" TextWrapping="Wrap" LineHeight="17" Margin="0,0,10,0"
+                                   Text="In contrast, an ultra-compact 0.5B to 1.5B model takes only ~350 MB to 1 GB of VRAM/RAM and runs at 150–250+ tokens/second with practically zero power draw. This allows your Gatekeeper to stay alert 24/7 without affecting your computer's performance!"/>
+
+                        <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10" Margin="0,8,0,0">
+                            <StackPanel>
+                                <TextBlock Text="RECOMMENDED HARDWARE PROFILES:" FontWeight="Bold" FontSize="10" Foreground="{StaticResource Cyan}" Margin="0,0,0,4"/>
+                                <TextBlock FontSize="11" Foreground="{StaticResource Text}" TextWrapping="Wrap" Margin="0,2,0,2">
+                                    <Run FontWeight="Bold" Foreground="{StaticResource Green}">• 16 GB VRAM GPUs (e.g. RTX 5060 Ti 16GB, RTX 4080):</Run>
+                                    <Run Foreground="{StaticResource Muted}">Gatekeeper 1.5B (Hot in VRAM, 1 GB) + Specialist 14B (Dynamic VRAM Standby, 11 GB). Both easily fit in 16 GB simultaneously!</Run>
+                                </TextBlock>
+                                <TextBlock FontSize="11" Foreground="{StaticResource Text}" TextWrapping="Wrap" Margin="0,2,0,2">
+                                    <Run FontWeight="Bold" Foreground="{StaticResource Amber}">• 8 GB – 12 GB VRAM GPUs (e.g. RTX 3060, RTX 4060):</Run>
+                                    <Run Foreground="{StaticResource Muted}">Gatekeeper 0.5B (350 MB) + Specialist 7B/8B (4.5 GB) with Dynamic VRAM Standby.</Run>
+                                </TextBlock>
+                                <TextBlock FontSize="11" Foreground="{StaticResource Text}" TextWrapping="Wrap" Margin="0,2,0,0">
+                                    <Run FontWeight="Bold" Foreground="{StaticResource Cyan}">• Laptops / Integrated GPU / CPU:</Run>
+                                    <Run Foreground="{StaticResource Muted}">Gatekeeper 0.5B on CPU + Specialist 7B on Dynamic Standby (0 MB idle footprint).</Run>
+                                </TextBlock>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- Model Configuration Form -->
+                <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Cyan}" BorderThickness="1" CornerRadius="6" Padding="14">
+                    <StackPanel>
+                        <TextBlock Text="CONFIGURED AI MODELS &amp; SLEEP TIMERS" FontSize="11" FontWeight="Bold" Foreground="{StaticResource Cyan}" FontFamily="Bahnschrift" Margin="0,0,0,10"/>
+
+                        <!-- Step 1 Model Selector -->
+                        <TextBlock Text="Step 1: Gatekeeper / Sentinel Model (Recommended: 0.5B - 1.5B GGUF)" FontWeight="SemiBold" FontSize="11" Foreground="{StaticResource Text}" Margin="0,0,0,3"/>
+                        <ComboBox x:Name="GatekeeperModelCombo" Height="26" FontFamily="Consolas" FontSize="11" IsEditable="True" Margin="0,0,0,4"
+                                  ToolTip="The lightweight model used for continuous or fast binary/socket triage."/>
+                        <TextBlock Text="Lightweight model (&lt;1 GB VRAM) that screens processes instantly without GPU delay." FontSize="10" Foreground="{StaticResource Muted}" Margin="0,0,0,12"/>
+
+                        <!-- Step 2 Model Selector -->
+                        <TextBlock Text="Step 2: Specialist Investigation Model (Recommended: 8B - 14B GGUF)" FontWeight="SemiBold" FontSize="11" Foreground="{StaticResource Text}" Margin="0,0,0,3"/>
+                        <ComboBox x:Name="SpecialistModelCombo" Height="26" FontFamily="Consolas" FontSize="11" IsEditable="True" Margin="0,0,0,4"
+                                  ToolTip="The deep neural model loaded only when an anomaly is detected."/>
+                        <TextBlock Text="Heavy neural model loaded on demand to perform deep forensics, risk calculation, and 5-stage quarantine." FontSize="10" Foreground="{StaticResource Muted}" Margin="0,0,0,12"/>
+
+                        <!-- Specialist Sleep Timer -->
+                        <TextBlock Text="Specialist Standby Sleep Timer (Dynamic VRAM)" FontWeight="SemiBold" FontSize="11" Foreground="{StaticResource Text}" Margin="0,0,0,3"/>
+                        <ComboBox x:Name="SleepTimeoutCombo" Height="26" FontFamily="Consolas" FontSize="11" Margin="0,0,0,4"
+                                  ToolTip="How long the 14B Specialist model remains in VRAM after an investigation before dropping back to 0 MB VRAM."/>
+                        <TextBlock Text="Automatically frees GPU VRAM after inactivity so your graphics card stays cold and quiet." FontSize="10" Foreground="{StaticResource Muted}"/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Footer / Action Buttons -->
+        <DockPanel Grid.Row="2" LastChildFill="True">
+            <Button DockPanel.Dock="Right" Content="💾 Save &amp; Enable 2-Step Sentinel" Click="OnSaveClick" Padding="16,6" FontWeight="SemiBold"
+                    Background="{StaticResource Cyan}" Foreground="#0D1117" Margin="8,0,0,0"
+                    ToolTip="Save configuration and activate 2-Step Sentinel Mode."/>
+            <Button DockPanel.Dock="Right" Content="Cancel" Click="OnCancelClick" Padding="14,6" Margin="12,0,0,0"
+                    ToolTip="Keep direct specialist mode and discard changes."/>
+            <TextBlock Text="Tip: You can reconfigure this at any time using the ⚙️ Configure button in the Spectra AI tab."
+                       VerticalAlignment="Center" FontSize="10" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+        </DockPanel>
+    </Grid>
+</Window>

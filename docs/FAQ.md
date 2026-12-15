@@ -119,7 +119,7 @@ Every quarantined item is safely recorded in the **Quarantine** tab with full re
 ### 17. How does the Spectra AI Threat Intelligence Engine and Chat work?
 Spectra AI analyzes running processes, startup items, or network sockets by extracting cryptographic evidence (Authenticode digital signature verification, publisher certificate, system directory validation, and SHA-256 hash calculation) combined with observed network telemetry (ports, remote endpoints, DNS lookups). It assigns a **0–100 Risk Score** and a clear threat verdict (`Safe`, `Low Risk`, `Suspicious`, `Malicious`).
 
-You can also use the interactive **`💬 Ask Spectra AI`** chat thread to ask follow-up questions (e.g. *"Is this safe to run?"*, *"Why does this program connect to the internet?"*, *"What happens if I block it?"*). If you run **Ollama** locally (`127.0.0.1:11434`), Spectra AI leverages your local neural model for conversational analysis. If Ollama is offline or not installed, Spectra AI's built-in **Deterministic Security Engine** delivers instant, factual offline answers based on the audited evidence.
+You can also use the interactive **`💬 Ask Spectra AI`** chat thread to ask follow-up questions (e.g. *"Is this safe to run?"*, *"Why does this program connect to the internet?"*, *"What happens if I block it?"*). If you run **SpectraGravity AI Core** locally (`http://127.0.0.1:8080/api/spectra/*`, running native `.gguf` models via `llama.dll` + `ggml-cuda.dll` with Dynamic VRAM Standby/Auto-Wake), Spectra AI leverages your local GPU model for conversational analysis. If SpectraGravity AI Core is offline or not running, Spectra AI's built-in **Deterministic Security Engine** delivers instant, factual offline answers based on the audited evidence.
 
 ---
 
@@ -143,7 +143,7 @@ Open the **TV & Mobile** tab in SpectraNetworkManager:
 ---
 
 ### 20. What is Self-Healing & Protected Programs?
-Certain critical system components (such as Microsoft Edge WebView2, local Ollama runtime, and core Windows binaries) are essential for operating system stability and the SpectraNetworkManager UI itself. SpectraNetworkManager includes automated self-healing guards:
+Certain critical system components (such as Microsoft Edge WebView2, SpectraGravity AI Core, and core Windows binaries) are essential for operating system stability and the SpectraNetworkManager UI itself. SpectraNetworkManager includes automated self-healing guards:
 * Protected binaries can never be accidentally locked out via IFEO or quarantined.
 * On startup, the application automatically scans and heals any orphaned or stale IFEO execution redirects left behind by uninstalled software.
 * The uninstaller automatically sweeps and removes all execution lockouts cleanly.

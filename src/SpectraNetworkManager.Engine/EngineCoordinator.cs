@@ -44,6 +44,10 @@ public sealed class EngineCoordinator : IAsyncDisposable, IDisposable
     {
         _safeMode = safeMode;
 
+        // Ensure shared ProgramData storage grants BUILTIN\Users Modify so non-elevated GUI sessions
+        // can read/write SQLite DBs, WAL/SHM sidecars, and configs created by the SYSTEM service.
+        WindowsStorageSecurityHelper.EnsureSharedDataPermissions();
+
         _rules = new RuleStore(EngineStoragePaths.RulesPath);
         _enforcer = new WindowsFirewallEnforcer();
         _strict = new StrictModeStore(EngineStoragePaths.StrictModePath);
@@ -169,11 +173,20 @@ public sealed class EngineCoordinator : IAsyncDisposable, IDisposable
                 {
                     foreach (var sample in bwSamples.Values)
                     {
+                        if (sample.BytesReceivedPerSec == 0 && sample.BytesSentPerSec == 0) continue;
+
                         var proc = tick.Connections.FirstOrDefault(c => c.Connection.ProcessId == sample.Pid)?.Process
+                                   ?? tick.Closed.FirstOrDefault(c => c.Connection.ProcessId == sample.Pid)?.Process
                                    ?? _monitor.Resolver.Resolve(sample.Pid);
-                        if (proc?.Path != null)
+
+                        string? procKey = sample.ResolvedPath
+                                          ?? proc?.Path
+                                          ?? (!NetworkHistoryDatabase.IsSyntheticProgramKey(sample.ResolvedName) ? sample.ResolvedName : null)
+                                          ?? (!NetworkHistoryDatabase.IsSyntheticProgramKey(proc?.Name) ? proc?.Name : null);
+
+                        if (!string.IsNullOrWhiteSpace(procKey) && !NetworkHistoryDatabase.IsSyntheticProgramKey(procKey))
                         {
-                            _historyDb.RecordBandwidth(now, proc.Path, sample.BytesReceivedPerSec, sample.BytesSentPerSec);
+                            _historyDb.RecordBandwidth(now, procKey, sample.BytesReceivedPerSec, sample.BytesSentPerSec);
                         }
                     }
                 }

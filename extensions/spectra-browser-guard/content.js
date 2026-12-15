@@ -40,6 +40,7 @@
         if (Array.isArray(res.customRules)) activeCustomRules = res.customRules;
         syncAttributes();
         checkPageBlockRules(true);
+        applyAiCssAndLayoutFixes();
         inspectShortsElements();
       }
     );
@@ -56,6 +57,7 @@
       }
       syncAttributes();
       checkPageBlockRules(true);
+      applyAiCssAndLayoutFixes();
       inspectShortsElements();
     });
   }
@@ -63,7 +65,11 @@
   if (typeof api !== "undefined" && api.runtime && api.runtime.onMessage) {
     api.runtime.onMessage.addListener((msg) => {
       if (msg && msg.type === "start_element_picker") {
-        startElementPicker();
+        startElementPicker("block");
+      }
+
+      if (msg && msg.type === "start_ai_investigator_picker") {
+        startElementPicker("ai");
       }
 
       if (msg && msg.type === "spectra_rules_updated") {
@@ -72,7 +78,16 @@
         if (msg.blockYouTubeAds !== undefined) blockYouTubeAds = msg.blockYouTubeAds;
         syncAttributes();
         checkPageBlockRules(true);
+        applyAiCssAndLayoutFixes();
         inspectShortsElements();
+      }
+
+      if (msg && msg.type === "ai_investigate_applied" && msg.result) {
+        if (msg.result.rulesUpdate && Array.isArray(msg.result.rulesUpdate.customRules)) {
+          activeCustomRules = msg.result.rulesUpdate.customRules;
+        }
+        applyAiCssAndLayoutFixes();
+        showAiResultToast(msg.result);
       }
     });
   }
@@ -137,15 +152,23 @@
     for (const rule of activeCustomRules) {
       if (rule.action === "allow" || rule.enabled === false) continue;
 
+      // Cosmetic CSS-hiding rules are enforced by applyAiCssAndLayoutFixes(), never whole-page blocking
+      if (rule.resourceType === "cosmetic" || (rule.cssSelector && !rule.url && !rule.pattern && !rule.videoId)) {
+        continue;
+      }
+
       if (rule.videoId && currentVid && rule.videoId === currentVid) {
         return rule;
       }
 
-      if (rule.url && patternMatchesUrl(rule.url, currentUrl)) {
+      const matchPattern = rule.url || rule.pattern;
+      const isPageRule = !rule.resourceType || rule.resourceType === "all" || rule.resourceType === "main_frame";
+      if (matchPattern && isPageRule && patternMatchesUrl(matchPattern, currentUrl)) {
         return rule;
       }
 
-      if (rule.domain) {
+      // Whole-domain blocking only applies to explicit domain-only rules (never URL, videoId, or CSS cosmetic rules)
+      if (rule.domain && !matchPattern && !rule.videoId && !rule.cssSelector) {
         try {
           const u = new URL(currentUrl);
           if (u.hostname.toLowerCase() === rule.domain.toLowerCase() || u.hostname.toLowerCase().endsWith("." + rule.domain.toLowerCase())) {
@@ -834,42 +857,240 @@
     observer.observe(target, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
   };
 
-  // --- Element Picker Mode (Interactive Visual Rule Creator) ---
+  // --- AI Cosmetic Rule & Anti-Adblock Layout Repair Enforcer ---
+  function doesRuleMatchCurrentHost(rule) {
+    if (!rule) return false;
+    if (!rule.domain || rule.domain.trim() === "") return true;
+    const host = (location && location.hostname ? location.hostname : "").toLowerCase();
+    const target = rule.domain.trim().toLowerCase();
+    return host === target || host.endsWith("." + target);
+  }
+
+  function applyAiCssAndLayoutFixes() {
+    if (typeof document === "undefined" || typeof document.getElementById !== "function" || typeof document.createElement !== "function") {
+      return;
+    }
+
+    const matchingCssRules = Array.isArray(activeCustomRules)
+      ? activeCustomRules.filter((r) =>
+          r && r.enabled !== false && r.action !== "allow" &&
+          r.cssSelector && typeof r.cssSelector === "string" && r.cssSelector.trim().length > 0 &&
+          doesRuleMatchCurrentHost(r))
+      : [];
+
+    const existingStyle = document.getElementById("spectra-ai-cosmetic-rules");
+    if (matchingCssRules.length === 0) {
+      if (existingStyle && typeof existingStyle.remove === "function") existingStyle.remove();
+      return;
+    }
+
+    const cssBlocks = [];
+    let needsScrollRestore = false;
+    for (const rule of matchingCssRules) {
+      const sel = rule.cssSelector.trim();
+      cssBlocks.push(`${sel} { display: none !important; visibility: hidden !important; pointer-events: none !important; }`);
+      if (rule.restoreBodyScroll) needsScrollRestore = true;
+    }
+
+    if (needsScrollRestore) {
+      cssBlocks.push("html, body { overflow: auto !important; overflow-y: auto !important; pointer-events: auto !important; }");
+      try {
+        if (document.documentElement && document.documentElement.style && document.documentElement.style.setProperty) {
+          document.documentElement.style.setProperty("overflow", "auto", "important");
+          document.documentElement.style.setProperty("overflow-y", "auto", "important");
+          document.documentElement.style.setProperty("pointer-events", "auto", "important");
+        }
+        if (document.body && document.body.style && document.body.style.setProperty) {
+          document.body.style.setProperty("overflow", "auto", "important");
+          document.body.style.setProperty("overflow-y", "auto", "important");
+          document.body.style.setProperty("pointer-events", "auto", "important");
+          document.body.style.setProperty("position", "static", "important");
+        }
+      } catch {}
+    }
+
+    let styleEl = existingStyle;
+    if (!styleEl) {
+      styleEl = document.createElement("style");
+      styleEl.id = "spectra-ai-cosmetic-rules";
+      const mountTarget = document.head || document.documentElement;
+      if (mountTarget && typeof mountTarget.appendChild === "function") {
+        mountTarget.appendChild(styleEl);
+      }
+    }
+    if (styleEl) {
+      styleEl.textContent = cssBlocks.join("\n");
+    }
+  }
+
+  function showAiResultToast(res) {
+    if (!res) return;
+    const parts = [];
+    if (res.identifiedSummary) parts.push("🔍 " + res.identifiedSummary);
+    if (res.cssSelector) parts.push("✂️ CSS: " + res.cssSelector);
+    if (res.networkBlockDomain) parts.push("🧱 Blocked Domain: " + res.networkBlockDomain);
+    if (res.restoreBodyScroll) parts.push("🔓 Restored page scrolling");
+    showPickerToast(parts.join("  •  ") || "🤖 Spectra AI applied rule countermeasure", 6500);
+  }
+
+  function collectElementDiagnosticBundle(target) {
+    const attrMap = {};
+    if (target && target.attributes) {
+      for (let i = 0; i < Math.min(target.attributes.length, 16); i++) {
+        const a = target.attributes[i];
+        if (a && a.name) attrMap[a.name] = String(a.value || "").slice(0, 180);
+      }
+    }
+
+    const ancestorPath = [];
+    let cur = target ? target.parentElement : null;
+    while (cur && ancestorPath.length < 6) {
+      const tag = (cur.tagName || "").toLowerCase();
+      if (!tag) break;
+      let label = tag;
+      if (cur.id) label += "#" + cur.id;
+      else if (cur.classList && cur.classList.length > 0) label += "." + cur.classList[0];
+      ancestorPath.unshift(label);
+      cur = cur.parentElement;
+    }
+
+    let computedPosition = "";
+    let computedZIndex = "";
+    let bodyOverflow = "";
+    let htmlOverflow = "";
+    let bodyPointerEvents = "";
+    let fullscreenBackdropDetected = false;
+
+    try {
+      if (typeof getComputedStyle === "function") {
+        const cs = getComputedStyle(target);
+        computedPosition = cs.position || "";
+        computedZIndex = cs.zIndex || "";
+        if (document.body) {
+          const bcs = getComputedStyle(document.body);
+          bodyOverflow = bcs.overflow || bcs.overflowY || "";
+          bodyPointerEvents = bcs.pointerEvents || "";
+        }
+        if (document.documentElement) {
+          const hcs = getComputedStyle(document.documentElement);
+          htmlOverflow = hcs.overflow || hcs.overflowY || "";
+        }
+        if ((computedPosition === "fixed" || computedPosition === "sticky") && target.getBoundingClientRect) {
+          const rect = target.getBoundingClientRect();
+          const vw = window.innerWidth || 1200;
+          const vh = window.innerHeight || 800;
+          if (rect.width >= vw * 0.45 && rect.height >= vh * 0.45) {
+            fullscreenBackdropDetected = true;
+          }
+        }
+      }
+    } catch {}
+
+    const scriptUrls = [];
+    const seenScripts = new Set();
+    try {
+      document.querySelectorAll("script[src], iframe[src]").forEach((el) => {
+        if (scriptUrls.length >= 25) return;
+        const src = el.getAttribute("src") || el.src;
+        if (src && !seenScripts.has(src)) {
+          seenScripts.add(src);
+          scriptUrls.push(String(src).slice(0, 220));
+        }
+      });
+    } catch {}
+
+    const thirdPartyUrls = [];
+    const seenRes = new Set();
+    try {
+      if (typeof performance !== "undefined" && typeof performance.getEntriesByType === "function") {
+        const entries = performance.getEntriesByType("resource") || [];
+        const pageHost = (location.hostname || "").toLowerCase();
+        for (let i = entries.length - 1; i >= 0 && thirdPartyUrls.length < 35; i--) {
+          const name = entries[i] && entries[i].name;
+          if (!name || seenRes.has(name)) continue;
+          try {
+            const u = new URL(name);
+            if (u.hostname.toLowerCase() !== pageHost) {
+              seenRes.add(name);
+              thirdPartyUrls.push(name.slice(0, 220));
+            }
+          } catch {}
+        }
+      }
+    } catch {}
+
+    const classes = target && target.classList ? Array.from(target.classList).slice(0, 12) : [];
+    let selectorHint = (target.tagName || "div").toLowerCase();
+    if (target.id) selectorHint = "#" + target.id;
+    else if (classes.length > 0) selectorHint += "." + classes[0];
+
+    return {
+      pageUrl: location.href,
+      domain: location.hostname,
+      pageTitle: (document.title || "").slice(0, 180),
+      elementTag: (target.tagName || "div").toLowerCase(),
+      elementId: target.id || "",
+      elementClasses: classes,
+      elementAttributes: attrMap,
+      elementHtmlSnippet: (target.outerHTML || "").slice(0, 1400),
+      selectorHint: selectorHint,
+      ancestorPath: ancestorPath,
+      computedPosition: computedPosition,
+      computedZIndex: computedZIndex,
+      bodyOverflow: bodyOverflow,
+      htmlOverflow: htmlOverflow,
+      bodyPointerEvents: bodyPointerEvents,
+      fullscreenBackdropDetected: fullscreenBackdropDetected,
+      thirdPartyUrls: thirdPartyUrls,
+      scriptUrls: scriptUrls
+    };
+  }
+
+  // --- Element Picker Mode (Interactive Visual Rule & AI Ad Investigator) ---
   let isPickerActive = false;
+  let pickerMode = "block"; // "block" | "ai"
   let hoveredTarget = null;
   let pickerHud = null;
   let prevOutline = "";
   let prevCursor = "";
 
-  function showPickerToast(message) {
+  function showPickerToast(message, durationMs = 3200) {
     const existing = document.getElementById("spectra-picker-toast");
     if (existing) existing.remove();
 
     const toast = document.createElement("div");
     toast.id = "spectra-picker-toast";
-    toast.style.cssText = "position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#151C28;border:1px solid #00E5FF;color:#E6EDF3;padding:10px 22px;border-radius:6px;font:13px 'Segoe UI',sans-serif;font-weight:600;z-index:2147483647;box-shadow:0 6px 20px rgba(0,0,0,0.7);pointer-events:none;";
+    toast.style.cssText = "position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#151C28;border:1px solid #00E5FF;color:#E6EDF3;padding:10px 22px;border-radius:6px;font:13px 'Segoe UI',sans-serif;font-weight:600;z-index:2147483647;box-shadow:0 6px 20px rgba(0,0,0,0.7);pointer-events:none;max-width:85vw;text-align:center;";
     toast.textContent = message;
     document.documentElement.appendChild(toast);
     setTimeout(() => {
       toast.style.transition = "opacity 0.4s ease";
       toast.style.opacity = "0";
       setTimeout(() => toast.remove(), 400);
-    }, 3200);
+    }, durationMs);
   }
 
-  function startElementPicker() {
+  function startElementPicker(mode = "block") {
     if (isPickerActive) return;
     isPickerActive = true;
+    pickerMode = mode === "ai" ? "ai" : "block";
+
+    const isAi = pickerMode === "ai";
+    const borderCol = isAi ? "#00E5FF" : "#FF2BD6";
 
     pickerHud = document.createElement("div");
     pickerHud.id = "spectra-picker-hud";
-    pickerHud.style.cssText = "position:fixed;top:16px;left:50%;transform:translateX(-50%);background:rgba(13,17,23,0.95);border:1px solid #FF2BD6;color:#FFF;padding:10px 20px;border-radius:8px;font:13px 'Segoe UI',sans-serif;z-index:2147483647;display:flex;align-items:center;gap:14px;box-shadow:0 8px 30px rgba(255,43,214,0.35);backdrop-filter:blur(6px);pointer-events:auto;";
+    pickerHud.style.cssText = `position:fixed;top:16px;left:50%;transform:translateX(-50%);background:rgba(13,17,23,0.96);border:1.5px solid ${borderCol};color:#FFF;padding:10px 20px;border-radius:8px;font:13px 'Segoe UI',sans-serif;z-index:2147483647;display:flex;align-items:center;gap:14px;box-shadow:0 8px 30px rgba(0,229,255,0.3);backdrop-filter:blur(6px);pointer-events:auto;`;
 
     const textWrap = document.createElement("div");
-    textWrap.innerHTML = "<strong style='color:#00E5FF;'>🛡️ Spectra Element Picker Active:</strong> Click any video or card to block it.";
+    textWrap.innerHTML = isAi
+      ? "<strong style='color:#00E5FF;'>🤖 Spectra AI Ad Investigator Active:</strong> Click any stubborn ad, sponsored tile, or anti-adblock overlay."
+      : "<strong style='color:#00E5FF;'>🛡️ Spectra Element Picker Active:</strong> Click any video or card to block it.";
     const sub = document.createElement("div");
     sub.style.cssText = "font-size:11px;color:#8B949E;margin-top:2px;";
-    sub.textContent = "Hover over content to highlight. Press ESC to cancel.";
+    sub.textContent = isAi
+      ? "Captures DOM subtree, CSS overlay locks & scripts for Local/Gemini AI rule generation. Press ESC to cancel."
+      : "Hover over content to highlight. Press ESC to cancel.";
     textWrap.appendChild(sub);
 
     const cancelBtn = document.createElement("button");
@@ -922,7 +1143,7 @@
       hoveredTarget = target;
       prevOutline = target.style.outline;
       prevCursor = target.style.cursor;
-      target.style.outline = "3px dashed #FF2BD6";
+      target.style.outline = pickerMode === "ai" ? "3px dashed #00E5FF" : "3px dashed #FF2BD6";
       target.style.cursor = "crosshair";
     }
   }
@@ -935,20 +1156,55 @@
     e.preventDefault();
     e.stopPropagation();
 
+    if (pickerMode === "ai") {
+      const bundle = collectElementDiagnosticBundle(target);
+      stopElementPicker();
+      showPickerToast("🤖 Sending DOM telemetry to SpectraNetworkManager AI Investigator...", 5000);
+      if (typeof api !== "undefined" && api.runtime && api.runtime.sendMessage) {
+        api.runtime.sendMessage({
+          type: "ai_investigate_element",
+          bundle: bundle
+        }, (res) => {
+          if (res && !res.ok) {
+            showPickerToast("⚠️ " + (res.error || "Unable to contact Spectra AI host"), 5500);
+          }
+        });
+      }
+      return;
+    }
+
     let pickedUrl = "";
     let pickedTitle = "";
     let pickedVideoId = null;
 
+    const cleanPickedTitle = (raw) => {
+      if (!raw) return "";
+      let s = String(raw).replace(/\s+/g, " ").trim();
+      const noiseIdx = s.toLowerCase().indexOf("tap to unmute");
+      if (noiseIdx > 0) s = s.slice(0, noiseIdx).trim();
+      if (s.length > 120) s = s.slice(0, 117).trim() + "...";
+      return s;
+    };
+
     // 1. YouTube video card detection
     const ytCard = target.closest("ytd-rich-item-renderer, ytd-video-renderer, ytd-compact-video-renderer, ytd-grid-video-renderer");
     if (ytCard) {
-      const link = ytCard.querySelector("a#thumbnail, a#video-title-link, a[href*='/watch?v=']");
+      const link = ytCard.querySelector("a#video-title-link, a#video-title, a#thumbnail, a[href*='/watch?v=']");
       if (link && link.href) {
         pickedUrl = link.href;
         pickedVideoId = extractYouTubeVideoId(pickedUrl);
       }
-      const titleEl = ytCard.querySelector("#video-title, #title");
-      if (titleEl) pickedTitle = titleEl.textContent.trim();
+      const titleEl = ytCard.querySelector("a#video-title-link, #video-title, #title");
+      if (titleEl) {
+        pickedTitle = cleanPickedTitle(
+          titleEl.getAttribute("title") ||
+          titleEl.getAttribute("aria-label") ||
+          titleEl.textContent
+        );
+      }
+      if (!pickedTitle && link) {
+        pickedTitle = cleanPickedTitle(link.getAttribute("title") || link.getAttribute("aria-label"));
+      }
     }
 
     // 2. Direct link or video element
@@ -957,7 +1213,11 @@
       if (link && link.href) {
         pickedUrl = link.href;
         pickedVideoId = extractYouTubeVideoId(pickedUrl);
-        pickedTitle = link.textContent.trim() || link.title;
+        pickedTitle = cleanPickedTitle(
+          link.getAttribute("title") ||
+          link.getAttribute("aria-label") ||
+          link.textContent
+        );
       }
     }
 

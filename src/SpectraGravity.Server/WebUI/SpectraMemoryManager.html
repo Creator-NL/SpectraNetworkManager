@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SPECTRA - Memory Manager</title>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;600;700;900&family=Rajdhani:wght@300;400;600;700&family=Roboto+Mono:wght@300;400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./SpectraModelManager.css">
+<style>
+  .memory-list { display: flex; flex-direction: column; gap: 8px; height: calc(100vh - 280px); overflow-y: auto; padding-right: 8px; }
+  .memory-item { background: rgba(0, 243, 255, 0.03); border: 1px solid rgba(0, 243, 255, 0.1); padding: 12px; display: flex; flex-direction: column; gap: 8px; transition: all 0.2s; }
+  .memory-item:hover { border-color: rgba(0, 243, 255, 0.4); background: rgba(0, 243, 255, 0.08); }
+  .memory-key { font-family: 'Orbitron', sans-serif; color: var(--cyan); font-size: 14px; font-weight: 600; text-transform: uppercase; }
+  .memory-val { font-family: 'Roboto Mono', monospace; font-size: 13px; color: #bbb; white-space: pre-wrap; word-break: break-word; }
+  .memory-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+  textarea.neon-input { resize: vertical; min-height: 120px; font-family: 'Roboto Mono', monospace; }
+  .profile-select { background: rgba(0,243,255,0.05); border: 1px solid var(--cyan); color: var(--cyan); font-family: 'Orbitron', sans-serif; padding: 8px; outline: none; width: 100%; cursor: pointer; margin-bottom: 12px; }
+  .profile-select option { background: #0b0e14; color: var(--cyan); }
+  .search-bar { background: rgba(0,243,255,0.05); border: 1px solid rgba(0,243,255,0.2); color: #ccc; font-family: 'Roboto Mono', monospace; padding: 8px 12px; width: 100%; box-sizing: border-box; outline: none; margin-bottom: 12px; }
+  .search-bar:focus { border-color: var(--cyan); }
+  .memory-count { font-family: 'Roboto Mono', monospace; font-size: 12px; color: #666; margin-bottom: 8px; }
+  
+  .custom-select { position: relative; width: 100%; margin-bottom: 12px; }
+  .custom-select-trigger { background: rgba(0,243,255,0.05); border: 1px solid var(--cyan); color: var(--cyan); font-family: 'Orbitron', sans-serif; padding: 8px; width: 100%; cursor: pointer; display: flex; justify-content: space-between; align-items: center; box-sizing: border-box; }
+  .custom-select-options { position: absolute; top: 100%; left: 0; width: 100%; background: #0b0e14; border: 1px solid var(--cyan); border-top: none; z-index: 100; display: none; max-height: 200px; overflow-y: auto; box-sizing: border-box; }
+  .custom-select-options.open { display: block; }
+  .custom-option { padding: 8px; color: var(--cyan); font-family: 'Orbitron', sans-serif; cursor: pointer; font-size: 12px; }
+  .custom-option:hover { background: rgba(0,243,255,0.2); }
+</style>
+</head>
+<body>
+<div id="bootOverlay">
+  <div class="boot-sequence">
+    <div class="boot-logo">SPECTRA</div>
+    <div class="boot-line" style="animation-delay:0.4s">- RAG MEMORY DATABASE INITIALIZING...</div>
+    <div class="boot-status" id="bootStatus" style="animation-delay:1.2s">VERIFYING KNOWLEDGE CORE</div>
+  </div>
+</div>
+<div id="mainUI" class="hidden">
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="logo-cluster"><span class="logo-text">SPECTRA</span><span class="logo-sub">NEURAL INTERFACE // MEMORY MANAGER</span></div>
+      <div class="status-cluster"><div class="status-pill active"><span class="status-dot"></span><span class="status-label">RAG DATABASE LIVE</span></div><div class="ue-badge">SPECTRA CORE</div></div>
+    </div>
+    <div class="topbar-right"><button class="icon-btn danger" onclick="closeWidget()">X</button></div>
+  </header>
+  <main class="main-grid" style="grid-template-columns: 1fr 400px; max-width: 1400px; margin: 0 auto; gap: 24px; padding: 24px;">
+    <div class="col">
+      <div class="panel" data-label="DATABASE">
+        <div class="panel-header"><span class="panel-title">LONG-TERM MEMORY STORE</span><button class="panel-btn" onclick="requestMemoryRefresh()">REFRESH</button></div>
+        <div class="panel-body">
+          <div class="field-label">AI PROFILE</div>
+          <select id="profileSelect" class="profile-select" onchange="changeProfile()"></select>
+          <input type="text" id="searchBar" class="search-bar" placeholder="Search memories by key or value..." oninput="filterMemories()">
+          <div class="memory-count" id="memoryCount"></div>
+          <div class="memory-list" id="memoryList"><div class="empty-state">LOADING RAG DATABASE...</div></div>
+        </div>
+      </div>
+    </div>
+    <div class="col">
+      <div class="panel" data-label="INJECTION">
+        <div class="panel-header"><span class="panel-title">MEMORY INJECTION</span></div>
+        <div class="panel-body">
+          <div class="field-label">MEMORY KEY (ID)</div>
+          <input type="text" id="injectKey" class="neon-input full" placeholder="e.g. player_reputation">
+          <div class="field-label" style="margin-top:16px;">MEMORY VALUE (FACT)</div>
+          <textarea id="injectValue" class="neon-input full" placeholder="e.g. The player is a known outlaw..."></textarea>
+          <button class="commit-btn primary full-width" style="margin-top:24px;" onclick="injectMemory()"><span>INJECT / UPDATE FACT</span></button>
+          <div class="log-stream" id="logStream" style="margin-top: 24px; height: 180px;"><div class="log-line">[00:00:00] <span class="ok">SYS</span> Memory Manager initialized</div></div>
+        </div>
+      </div>
+    </div>
+  </main>
+  <footer class="commit-bar">
+    <div class="commit-left"><div class="changes-indicator"><span class="changes-dot" style="background:var(--cyan); box-shadow:0 0 8px var(--cyan);"></span><span>KNOWLEDGE.JSON LINK ACTIVE</span></div></div>
+    <div class="commit-right"><button class="commit-btn primary" onclick="closeWidget()"><span>DONE</span></button></div>
+  </footer>
+</div>
+<script src="./SpectraMemoryManager.js"></script>
+</body>
+</html>

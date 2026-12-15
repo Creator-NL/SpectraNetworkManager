@@ -121,6 +121,27 @@ public static class InvestigationValidator
             }
         }
 
+        // Rule 1b: Hard mathematical safety invariants against LLM prompt-injection
+        bool isTampered = evidence.VerificationLevel == IdentityVerificationLevel.TamperedOrUntrusted;
+        bool isMasquerade = evidence.SecurityFlags.Contains("NameMasquerade", StringComparer.OrdinalIgnoreCase);
+        bool isShadowDelete = evidence.SecurityFlags.Contains("RansomwareShadowDeletion", StringComparer.OrdinalIgnoreCase);
+        bool isUnbackedRwx = evidence.SecurityFlags.Contains("UnbackedPrivateRwxMemory", StringComparer.OrdinalIgnoreCase);
+
+        if (isTampered || isMasquerade || isShadowDelete)
+        {
+            verdict = ThreatVerdict.Malicious;
+            riskScore = Math.Max(riskScore, 88);
+            recommendation = RecommendedAction.Quarantine;
+        }
+        else if (isUnbackedRwx && evidence.SignatureStatus != SignatureStatus.Valid)
+        {
+            if (verdict is ThreatVerdict.Safe or ThreatVerdict.LowRisk or ThreatVerdict.Unknown)
+                verdict = ThreatVerdict.Suspicious;
+            riskScore = Math.Max(riskScore, 80);
+            if (recommendation is RecommendedAction.Allow or RecommendedAction.Monitor)
+                recommendation = RecommendedAction.Quarantine;
+        }
+
         // Rule 2: Suspicious location checks
         if (evidence.VerificationLevel == IdentityVerificationLevel.SuspiciousLocation)
         {

@@ -329,6 +329,93 @@ public sealed class WindowsFirewallEnforcer
         return $"SpectraNetworkManager allow {what} #{shortHash}";
     }
 
+    public const string GeoFenceRulePrefix = "SpectraNetworkManager geofence ";
+
+    /// <summary>
+    /// Synchronizes global Windows Firewall IP/CIDR block rules for active Geo-Fence / ASN rules.
+    /// Chunks large CIDR lists into batches per rule and clears stale Geo-Fence rules first.
+    /// </summary>
+    public int ApplyGeoFenceRules(IReadOnlyList<(string RuleId, string DisplayName, IReadOnlyList<string> Cidrs)> blockRules)
+    {
+        ArgumentNullException.ThrowIfNull(blockRules);
+
+        dynamic policy = Create("HNetCfg.FWPolicy2");
+        RemoveGeoFenceRulesInternal(policy);
+
+        int rulesCreated = 0;
+        var createdNames = new List<string>();
+        try
+        {
+            foreach (var (ruleId, displayName, cidrs) in blockRules)
+            {
+                if (cidrs.Count == 0) continue;
+
+                const int batchSize = 80;
+                for (int offset = 0, batchIndex = 0; offset < cidrs.Count; offset += batchSize, batchIndex++)
+                {
+                    var chunk = cidrs.Skip(offset).Take(batchSize).ToArray();
+                    string remoteAddr = string.Join(",", chunk);
+
+                    foreach (int dir in new[] { DirectionOut, DirectionIn })
+                    {
+                        string dirTag = dir == DirectionIn ? "in" : "out";
+                        string name = $"{GeoFenceRulePrefix}{ruleId} ({dirTag} #{batchIndex})";
+
+                        dynamic rule = Create("HNetCfg.FWRule");
+                        rule.Name = name;
+                        rule.Description = $"SpectraNetworkManager Geo-Fence / ASN block ({displayName}). Removed via Threat Hunting or PANIC.";
+                        rule.Direction = dir;
+                        rule.Action = ActionBlock;
+                        rule.Profiles = AllProfiles;
+                        rule.Grouping = Group;
+                        rule.RemoteAddresses = remoteAddr;
+                        rule.Enabled = true;
+
+                        policy.Rules.Add(rule);
+                        createdNames.Add(name);
+                        rulesCreated++;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            foreach (var name in createdNames)
+            {
+                try { policy.Rules.Remove(name); } catch { }
+            }
+            throw;
+        }
+
+        return rulesCreated;
+    }
+
+    /// <summary>Removes all SpectraNetworkManager Geo-Fence / ASN global firewall rules.</summary>
+    public int RemoveGeoFenceRules()
+    {
+        dynamic policy = Create("HNetCfg.FWPolicy2");
+        return RemoveGeoFenceRulesInternal(policy);
+    }
+
+    public int CountGeoFenceRules() =>
+        List().Count(r => !r.IsAllow && r.Name.StartsWith(GeoFenceRulePrefix, StringComparison.OrdinalIgnoreCase));
+
+    private static int RemoveGeoFenceRulesInternal(dynamic policy)
+    {
+        var names = new List<string>();
+        foreach (dynamic rule in (IEnumerable)policy.Rules)
+        {
+            if ((string?)rule.Grouping != Group) continue;
+            string? name = (string?)rule.Name;
+            if (name != null && name.StartsWith(GeoFenceRulePrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                names.Add(name);
+            }
+        }
+        foreach (var name in names) policy.Rules.Remove(name);
+        return names.Count;
+    }
+
     /// <summary>Panic button: removes every rule SpectraNetworkManager created. Returns how many were removed.</summary>
     public int RemoveAll()
     {

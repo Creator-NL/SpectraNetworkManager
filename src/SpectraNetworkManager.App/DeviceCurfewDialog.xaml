@@ -1,0 +1,80 @@
+<Window x:Class="SpectraNetworkManager.Ui.DeviceCurfewDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Device Bedtime &amp; Curfew Schedule" Width="460" Height="410" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Icon="app.ico"
+        Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="Segoe UI">
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <StackPanel Grid.Row="0" Margin="0,0,0,12">
+            <TextBlock Text="🌙 DEVICE BEDTIME &amp; CURFEW SCHEDULE" FontSize="15" FontWeight="Bold" FontFamily="Bahnschrift" Foreground="{StaticResource Cyan}"/>
+            <TextBlock x:Name="DeviceTargetText" Text="Device: 192.168.178.X" FontSize="11.5" Foreground="{StaticResource Muted}" Margin="0,3,0,0"/>
+        </StackPanel>
+
+        <!-- Enable Checkbox -->
+        <CheckBox x:Name="CurfewEnabledCheck" Grid.Row="1" Content="Enable automatic daily curfew schedule for this device"
+                  IsChecked="True" FontWeight="SemiBold" Foreground="{StaticResource Text}" Margin="0,0,0,12"/>
+
+        <!-- Time Window Card -->
+        <Border Grid.Row="2" Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="12,10" Margin="0,0,0,12">
+            <StackPanel>
+                <TextBlock Text="CURFEW ACTIVE WINDOW (24-HOUR LOCAL TIME)" FontSize="10" FontWeight="Bold" Foreground="{StaticResource Amber}" Margin="0,0,0,8"/>
+                <Grid Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="16"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="Start Time (Bedtime)" FontSize="11" Foreground="{StaticResource Muted}" Margin="0,0,0,3"/>
+                        <TextBox x:Name="StartTimeBox" Text="22:00" Height="28" VerticalContentAlignment="Center" FontFamily="Consolas" FontSize="12"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="End Time (Morning)" FontSize="11" Foreground="{StaticResource Muted}" Margin="0,0,0,3"/>
+                        <TextBox x:Name="EndTimeBox" Text="07:00" Height="28" VerticalContentAlignment="Center" FontFamily="Consolas" FontSize="12"/>
+                    </StackPanel>
+                </Grid>
+                <WrapPanel>
+                    <TextBlock Text="Quick presets: " FontSize="10.5" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                    <Button Content="21:00–07:00" Padding="7,2" FontSize="10" Margin="0,0,6,0" Click="OnPresetEarlyClick"/>
+                    <Button Content="22:00–07:00" Padding="7,2" FontSize="10" Margin="0,0,6,0" Click="OnPresetStandardClick"/>
+                    <Button Content="23:30–06:30" Padding="7,2" FontSize="10" Click="OnPresetLateClick"/>
+                </WrapPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- Enforcement Mode -->
+        <Border Grid.Row="3" Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="12,10" Margin="0,0,0,10">
+            <StackPanel>
+                <TextBlock Text="ENFORCEMENT MODE DURING CURFEW" FontSize="10" FontWeight="Bold" Foreground="{StaticResource Cyan}" Margin="0,0,0,8"/>
+                <RadioButton x:Name="BlockAllRadio" Content="🛏️ Full Sleep Cutoff (Block all DNS &amp; Proxy internet domains)"
+                             GroupName="CurfewMode" IsChecked="True" Margin="0,0,0,6" Foreground="{StaticResource Text}"/>
+                <RadioButton x:Name="BlockMediaRadio" Content="📺 Entertainment Only (Block YouTube, TikTok, Netflix, Gaming, Social)"
+                             GroupName="CurfewMode" Foreground="{StaticResource Text}"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Note -->
+        <TextBlock Grid.Row="4" Text="Enforced automatically whenever Spectra DNS Sinkhole or Smart Proxy Hub (Port 8888) handles queries from this device IP."
+                   FontSize="10.5" Foreground="{StaticResource Muted}" TextWrapping="Wrap" VerticalAlignment="Top"/>
+
+        <!-- Footer -->
+        <DockPanel Grid.Row="5" Margin="0,12,0,0" LastChildFill="False">
+            <Button x:Name="RemoveRuleButton" Content="🗑️ Remove Rule" Padding="10,5" Foreground="{StaticResource Magenta}" DockPanel.Dock="Left" Click="OnRemoveClick"/>
+            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                <Button Content="Cancel" Width="80" Padding="10,5" Margin="0,0,8,0" IsCancel="True" Click="OnCancelClick"/>
+                <Button Content="💾 Save Schedule" Padding="14,5" FontWeight="SemiBold" Background="{StaticResource Cyan}" Foreground="#0A0E17" IsDefault="True" Click="OnSaveClick"/>
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>

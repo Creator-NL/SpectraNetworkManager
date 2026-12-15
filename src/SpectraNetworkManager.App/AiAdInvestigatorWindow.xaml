@@ -1,0 +1,203 @@
+<Window x:Class="SpectraNetworkManager.Ui.AiAdInvestigatorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="SpectraNetworkManager — AI-Powered Ad &amp; Countermeasure Investigator"
+        Width="1220" Height="780" MinWidth="920" MinHeight="580"
+        WindowStartupLocation="CenterOwner"
+        Icon="app.ico"
+        Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="Segoe UI">
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Row 0: Header -->
+        <DockPanel Grid.Row="0" Margin="0,0,0,10">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="3" Padding="8,3" Margin="0,0,6,0">
+                    <TextBlock x:Name="LocalAiStatusBadge" Text="Local AI: Checking..." FontSize="11" FontWeight="Bold" Foreground="{StaticResource Cyan}"/>
+                </Border>
+                <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="3" Padding="8,3" Margin="0,0,8,0">
+                    <TextBlock x:Name="GeminiStatusBadge" Text="Cloud Gemini: Not Configured" FontSize="11" FontWeight="Bold" Foreground="{StaticResource Amber}"/>
+                </Border>
+                <Button Content="🔄 Refresh" Padding="10,4" FontWeight="SemiBold" Foreground="{StaticResource Green}" Click="OnRefreshClick"/>
+            </StackPanel>
+
+            <StackPanel>
+                <TextBlock Text="🤖 AI-POWERED AD &amp; COUNTERMEASURE INVESTIGATOR" FontSize="15" FontWeight="Bold" FontFamily="Bahnschrift" Foreground="{StaticResource Cyan}"/>
+                <TextBlock Text="Dual Local Ollama / Cloud Gemini DOM analyzer that synthesizes resilient CSS filters, safe 3rd-party network rules, and anti-adblock body scroll repairs."
+                           FontSize="11.5" Foreground="{StaticResource Muted}" Margin="0,2,0,0"/>
+            </StackPanel>
+        </DockPanel>
+
+        <!-- Row 1: Dual AI Engine Configuration -->
+        <Border Grid.Row="1" Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10,8" Margin="0,0,0,10">
+            <DockPanel LastChildFill="True">
+                <Button DockPanel.Dock="Right" Content="💾 Save AI Settings" Padding="12,4" FontWeight="SemiBold" Foreground="{StaticResource Cyan}"
+                        Click="OnSaveAiConfigClick" ToolTip="Saves reasoning engine preference and Gemini credentials locally in AppSettings (never exposed to browser extensions)."/>
+
+                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="Engine Mode:" VerticalAlignment="Center" Foreground="{StaticResource Muted}" Margin="0,0,6,0" FontSize="11.5"/>
+                    <ComboBox x:Name="ProviderPrefCombo" Width="195" Height="26" Margin="0,0,14,0" FontSize="11.5">
+                        <ComboBoxItem Content="Auto (Local first -&gt; Gemini)" Tag="Auto"/>
+                        <ComboBoxItem Content="Local (SpectraGravity / Ollama)" Tag="Local"/>
+                        <ComboBoxItem Content="Cloud (Google Gemini API)" Tag="Gemini"/>
+                    </ComboBox>
+
+                    <TextBlock Text="Gemini Model:" VerticalAlignment="Center" Foreground="{StaticResource Muted}" Margin="0,0,6,0" FontSize="11.5"/>
+                    <ComboBox x:Name="GeminiModelCombo" Width="165" Height="26" Margin="0,0,14,0" IsEditable="True" FontFamily="Consolas" FontSize="11.5">
+                        <ComboBoxItem Content="gemini-2.5-flash"/>
+                        <ComboBoxItem Content="gemini-2.5-pro"/>
+                        <ComboBoxItem Content="gemini-2.0-flash"/>
+                    </ComboBox>
+
+                    <TextBlock Text="Gemini API Key:" VerticalAlignment="Center" Foreground="{StaticResource Muted}" Margin="0,0,6,0" FontSize="11.5"/>
+                    <PasswordBox x:Name="GeminiKeyBox" Width="230" Height="26" VerticalContentAlignment="Center" FontFamily="Consolas" FontSize="11.5" Margin="0,0,10,0"
+                                 ToolTip="Stored locally on desktop only; never shared with browser extensions."/>
+                </WrapPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Row 2: Main Workspace (Left: Captured Log + Sandbox | Right: 3-Part Diagnostic Report) -->
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.15*"/>
+                <ColumnDefinition Width="8"/>
+                <ColumnDefinition Width="1*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Left Tabs -->
+            <TabControl Grid.Column="0" x:Name="LeftWorkspaceTabs">
+                <TabItem Header="📋 Captured Investigations">
+                    <DockPanel Margin="4">
+                        <TextBlock DockPanel.Dock="Top" x:Name="InvestigationsHeaderText" Text="AI AD &amp; OVERLAY INVESTIGATIONS (0)"
+                                   FontSize="11" FontWeight="Bold" Foreground="{StaticResource Cyan}" FontFamily="Bahnschrift" Margin="0,4,0,6"/>
+                        <DataGrid x:Name="InvestigationsGrid" ItemsSource="{Binding InvestigationRows}" SelectionMode="Single"
+                                  SelectionChanged="OnInvestigationSelectionChanged">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="TIME" Binding="{Binding TimeDisplay, Mode=OneWay}" Width="72"/>
+                                <DataGridTextColumn Header="DOMAIN" Binding="{Binding Domain, Mode=OneWay}" Width="140" Foreground="{StaticResource Cyan}"/>
+                                <DataGridTextColumn Header="TYPE" Binding="{Binding Classification, Mode=OneWay}" Width="135" FontWeight="SemiBold"/>
+                                <DataGridTextColumn Header="CSS FILTER" Binding="{Binding CssSelector, Mode=OneWay}" Width="170" FontFamily="Consolas"/>
+                                <DataGridTextColumn Header="3RD-PARTY NET" Binding="{Binding NetworkBlockDomain, Mode=OneWay}" Width="130"/>
+                                <DataGridTextColumn Header="SCROLL FIX" Binding="{Binding ScrollFixBadge, Mode=OneWay}" Width="88"/>
+                                <DataGridTextColumn Header="ENGINE" Binding="{Binding EngineUsed, Mode=OneWay}" Width="*"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </DockPanel>
+                </TabItem>
+
+                <TabItem Header="🧪 Analyze Custom DOM Bundle">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="6">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,8">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                    <Button Content="Sample: Sponsored Ad" Padding="8,3" Margin="0,0,6,0" FontSize="11" Click="OnLoadAdSampleClick"/>
+                                    <Button Content="Sample: Anti-Adblock Wall" Padding="8,3" FontSize="11" Foreground="{StaticResource Magenta}" Click="OnLoadAntiAdblockSampleClick"/>
+                                </StackPanel>
+                                <TextBlock Text="TEST &amp; SYNTHESIZE RULE FROM DOM SNAPSHOT" FontSize="11" FontWeight="Bold" Foreground="{StaticResource Cyan}" VerticalAlignment="Center"/>
+                            </DockPanel>
+
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="120"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                    <TextBlock Text="Page Domain (e.g. news.example.com):" FontSize="11" Foreground="{StaticResource Muted}"/>
+                                    <TextBox x:Name="SandboxDomainBox" Height="26" Margin="0,2,0,0" FontFamily="Consolas"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="Body Overflow:" FontSize="11" Foreground="{StaticResource Muted}"/>
+                                    <ComboBox x:Name="SandboxOverflowCombo" Height="26" Margin="0,2,0,0" SelectedIndex="0">
+                                        <ComboBoxItem Content="visible"/>
+                                        <ComboBoxItem Content="hidden"/>
+                                    </ComboBox>
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="110"/>
+                                    <ColumnDefinition Width="140"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                    <TextBlock Text="Tag:" FontSize="11" Foreground="{StaticResource Muted}"/>
+                                    <TextBox x:Name="SandboxTagBox" Text="div" Height="26" Margin="0,2,0,0" FontFamily="Consolas"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="0,0,8,0">
+                                    <TextBlock Text="Element ID:" FontSize="11" Foreground="{StaticResource Muted}"/>
+                                    <TextBox x:Name="SandboxIdBox" Height="26" Margin="0,2,0,0" FontFamily="Consolas"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="CSS Classes (space-separated):" FontSize="11" Foreground="{StaticResource Muted}"/>
+                                    <TextBox x:Name="SandboxClassesBox" Height="26" Margin="0,2,0,0" FontFamily="Consolas"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <TextBlock Text="External / Ad Script URLs (one per line):" FontSize="11" Foreground="{StaticResource Muted}"/>
+                            <TextBox x:Name="SandboxScriptsBox" Height="56" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="11" Margin="0,2,0,6"/>
+
+                            <TextBlock Text="Element Outer HTML Snippet:" FontSize="11" Foreground="{StaticResource Muted}"/>
+                            <TextBox x:Name="SandboxHtmlBox" Height="95" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="11" Margin="0,2,0,10"/>
+
+                            <Button x:Name="SandboxRunBtn" Content="🚀 Run Dual AI Analysis &amp; Save Validated Rules" Padding="12,7"
+                                    FontWeight="Bold" Foreground="{StaticResource Cyan}" Click="OnRunSandboxAnalysisClick"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+            </TabControl>
+
+            <GridSplitter Grid.Column="1" Width="8" HorizontalAlignment="Stretch" Background="Transparent"/>
+
+            <!-- Right: 3-Part Diagnostic Report & Generated Countermeasures -->
+            <Border Grid.Column="2" Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="12">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <TextBlock x:Name="ReportTitleText" Text="Select an investigation record or run a DOM analysis" FontSize="13.5" FontWeight="Bold" Foreground="{StaticResource Text}" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="ReportMetaText" Text="No active record selected." FontSize="11" Foreground="{StaticResource Muted}" Margin="0,3,0,10" TextWrapping="Wrap"/>
+
+                        <!-- Card 1: Identified -->
+                        <Border Background="{StaticResource Bg}" BorderBrush="{StaticResource Cyan}" BorderThickness="1" CornerRadius="4" Padding="10" Margin="0,0,0,8">
+                            <StackPanel>
+                                <TextBlock Text="🔍 1. WHAT WAS IDENTIFIED" FontSize="10.5" FontWeight="Bold" Foreground="{StaticResource Cyan}" FontFamily="Bahnschrift"/>
+                                <TextBlock x:Name="IdentifiedBodyText" Text="Waiting for browser element pick or sandbox run." FontSize="12" Foreground="{StaticResource Text}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Card 2: Action Taken -->
+                        <Border Background="{StaticResource Bg}" BorderBrush="{StaticResource Magenta}" BorderThickness="1" CornerRadius="4" Padding="10" Margin="0,0,0,8">
+                            <StackPanel>
+                                <DockPanel>
+                                    <Button x:Name="CopySelectorBtn" DockPanel.Dock="Right" Content="📋 Copy CSS" Padding="6,2" FontSize="10.5" IsEnabled="False" Click="OnCopyCssSelectorClick"/>
+                                    <TextBlock Text="✂️ 2. ACTION TAKEN (CSS + NETWORK COUNTERMEASURES)" FontSize="10.5" FontWeight="Bold" Foreground="{StaticResource Magenta}" FontFamily="Bahnschrift" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <TextBlock x:Name="ActionTakenBodyText" Text="-" FontSize="12" Foreground="{StaticResource Text}" TextWrapping="Wrap" Margin="0,6,0,4"/>
+                                <TextBlock x:Name="SelectorCodeText" Text="CSS Selector: (none)" FontFamily="Consolas" FontSize="11.5" Foreground="{StaticResource Amber}" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="NetworkRuleCodeText" Text="Network Domain Rule: (none)" FontFamily="Consolas" FontSize="11.5" Foreground="{StaticResource Cyan}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Card 3: Layout Repair -->
+                        <Border Background="{StaticResource Bg}" BorderBrush="{StaticResource Green}" BorderThickness="1" CornerRadius="4" Padding="10" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="🔓 3. LAYOUT &amp; SCROLL REPAIR STATUS" FontSize="10.5" FontWeight="Bold" Foreground="{StaticResource Green}" FontFamily="Bahnschrift"/>
+                                <TextBlock x:Name="LayoutRepairBodyText" Text="-" FontSize="12" Foreground="{StaticResource Text}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Rule Management Buttons -->
+                        <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <Button x:Name="RemoveGeneratedRulesBtn" Content="🗑️ Remove Generated Rules" Padding="10,5"
+                                    Foreground="{StaticResource Magenta}" IsEnabled="False" Click="OnRemoveGeneratedRulesClick"/>
+                        </WrapPanel>
+                        <TextBlock x:Name="StatusBannerText" Text="" FontSize="11" Foreground="{StaticResource Amber}" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Runtime.Versioning;
 using Microsoft.Diagnostics.Tracing.Parsers;
 using Microsoft.Diagnostics.Tracing.Session;
@@ -10,7 +11,17 @@ public sealed record ProcessBandwidthSample(
     long BytesReceivedPerSec,
     long BytesSentPerSec,
     long TotalBytesReceived,
-    long TotalBytesSent);
+    long TotalBytesSent,
+    string? ResolvedPath = null,
+    string? ResolvedName = null);
+
+public sealed record LiveProcessReceiveSnapshot(
+    int Pid,
+    long TotalBytesReceived,
+    string? ResolvedPath,
+    string? ResolvedName,
+    DateTimeOffset? StartTimeUtc,
+    long LastActivityStopwatchTicks);
 
 /// <summary>
 /// Monitors per-process network bandwidth (bytes sent/received) using ETW (Event Tracing for Windows).
@@ -87,17 +98,67 @@ public sealed class EtwBandwidthMonitor : IDisposable
     private void RecordSend(int pid, int bytes)
     {
         if (pid <= 0 || bytes <= 0) return;
-        var c = _counters.GetOrAdd(pid, _ => new PidCounters());
+        var c = _counters.GetOrAdd(pid, static p => CreateCounters(p));
+        EnsureIdentityFresh(pid, c);
         Interlocked.Add(ref c.SentCurrentInterval, bytes);
         Interlocked.Add(ref c.TotalSent, bytes);
+        Volatile.Write(ref c.LastActivityTicks, Stopwatch.GetTimestamp());
     }
 
     private void RecordRecv(int pid, int bytes)
     {
         if (pid <= 0 || bytes <= 0) return;
-        var c = _counters.GetOrAdd(pid, _ => new PidCounters());
+        var c = _counters.GetOrAdd(pid, static p => CreateCounters(p));
+        EnsureIdentityFresh(pid, c);
         Interlocked.Add(ref c.RecvCurrentInterval, bytes);
         Interlocked.Add(ref c.TotalRecv, bytes);
+        long nowTicks = Stopwatch.GetTimestamp();
+        Volatile.Write(ref c.LastActivityTicks, nowTicks);
+        Volatile.Write(ref c.LastRecvTicks, nowTicks);
+    }
+
+    private static PidCounters CreateCounters(int pid)
+    {
+        var c = new PidCounters();
+        long nowTicks = Stopwatch.GetTimestamp();
+        c.LastIdentityCheckTicks = nowTicks;
+        c.LastActivityTicks = nowTicks;
+        var (path, name, startUtc) = ProcessResolver.TryQuickResolveLivePid(pid);
+        c.ResolvedPath = path;
+        c.ResolvedName = name;
+        c.StartTimeUtc = startUtc;
+        return c;
+    }
+
+    private static void EnsureIdentityFresh(int pid, PidCounters c)
+    {
+        long nowTicks = Stopwatch.GetTimestamp();
+        long prevCheck = Volatile.Read(ref c.LastIdentityCheckTicks);
+        // Re-verify every ~3 seconds to catch PID reuse or initially unresolvable PIDs without syscall overhead per packet
+        long minInterval = Stopwatch.Frequency * 3;
+        if (c.ResolvedPath is not null && (nowTicks - prevCheck) < minInterval)
+            return;
+        if (c.ResolvedPath is null && (nowTicks - prevCheck) < (Stopwatch.Frequency / 2))
+            return;
+
+        if (Interlocked.CompareExchange(ref c.LastIdentityCheckTicks, nowTicks, prevCheck) != prevCheck)
+            return;
+
+        var (path, name, startUtc) = ProcessResolver.TryQuickResolveLivePid(pid);
+        if (path is not null || name is not null)
+        {
+            // If Windows reused this PID for a newer process instance, reset cumulative counters cleanly
+            if (c.StartTimeUtc.HasValue && startUtc.HasValue && c.StartTimeUtc.Value != startUtc.Value)
+            {
+                Interlocked.Exchange(ref c.SentCurrentInterval, 0);
+                Interlocked.Exchange(ref c.RecvCurrentInterval, 0);
+                Interlocked.Exchange(ref c.TotalSent, 0);
+                Interlocked.Exchange(ref c.TotalRecv, 0);
+            }
+            c.ResolvedPath = path ?? c.ResolvedPath;
+            c.ResolvedName = name ?? c.ResolvedName;
+            if (startUtc.HasValue) c.StartTimeUtc = startUtc;
+        }
     }
 
     /// <summary>
@@ -107,6 +168,8 @@ public sealed class EtwBandwidthMonitor : IDisposable
     {
         var result = new Dictionary<int, ProcessBandwidthSample>(_counters.Count);
         if (intervalSeconds <= 0) intervalSeconds = 1.0;
+        long nowTicks = Stopwatch.GetTimestamp();
+        long staleIdleThreshold = Stopwatch.Frequency * 90;
 
         foreach (var kvp in _counters)
         {
@@ -118,13 +181,54 @@ public sealed class EtwBandwidthMonitor : IDisposable
             long totalSent = Interlocked.Read(ref c.TotalSent);
             long totalRecv = Interlocked.Read(ref c.TotalRecv);
 
+            if (sent == 0 && recv == 0 && (nowTicks - Volatile.Read(ref c.LastActivityTicks)) > staleIdleThreshold)
+            {
+                _counters.TryRemove(pid, out _);
+                continue;
+            }
+
             long sentRate = (long)(sent / intervalSeconds);
             long recvRate = (long)(recv / intervalSeconds);
 
-            result[pid] = new ProcessBandwidthSample(pid, recvRate, sentRate, totalRecv, totalSent);
+            result[pid] = new ProcessBandwidthSample(
+                pid,
+                recvRate,
+                sentRate,
+                totalRecv,
+                totalSent,
+                c.ResolvedPath,
+                c.ResolvedName);
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Lock-free snapshot of recently active receiver PIDs for real-time download rate pacing.
+    /// </summary>
+    public IReadOnlyList<LiveProcessReceiveSnapshot> GetActiveReceivers(double recentWindowSeconds = 5.0)
+    {
+        var list = new List<LiveProcessReceiveSnapshot>();
+        long nowTicks = Stopwatch.GetTimestamp();
+        long maxAgeTicks = (long)(Math.Max(0.5, recentWindowSeconds) * Stopwatch.Frequency);
+
+        foreach (var kvp in _counters)
+        {
+            var c = kvp.Value;
+            long lastRecv = Volatile.Read(ref c.LastRecvTicks);
+            if (lastRecv <= 0 || (nowTicks - lastRecv) > maxAgeTicks)
+                continue;
+
+            list.Add(new LiveProcessReceiveSnapshot(
+                kvp.Key,
+                Interlocked.Read(ref c.TotalRecv),
+                c.ResolvedPath,
+                c.ResolvedName,
+                c.StartTimeUtc,
+                lastRecv));
+        }
+
+        return list;
     }
 
     private static bool IsAdministrator()
@@ -158,5 +262,11 @@ public sealed class EtwBandwidthMonitor : IDisposable
         public long RecvCurrentInterval;
         public long TotalSent;
         public long TotalRecv;
+        public long LastActivityTicks;
+        public long LastRecvTicks;
+        public long LastIdentityCheckTicks;
+        public string? ResolvedPath;
+        public string? ResolvedName;
+        public DateTimeOffset? StartTimeUtc;
     }
 }

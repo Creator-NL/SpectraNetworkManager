@@ -70,6 +70,9 @@ public sealed class DnsSettings
     /// <summary>Client groups allowing per-client/device custom blocklists, rules, and blocking toggles.</summary>
     public List<ClientGroup> ClientGroups { get; set; } = new();
 
+    /// <summary>Per-device bedtime / curfew internet schedules enforced by DNS Sinkhole &amp; Smart Proxy.</summary>
+    public List<DeviceCurfewRule> ClientCurfews { get; set; } = new();
+
     public bool Validate(out string error)
     {
         error = "";
@@ -235,5 +238,48 @@ public sealed class TvMobileRulesStore
         string temp = _file + ".tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(config, Json));
         File.Move(temp, _file, overwrite: true);
+    }
+}
+
+/// <summary>
+/// Per-device bedtime/curfew schedule applied to Smart TVs, phones, or tablets on the LAN.
+/// </summary>
+public sealed class DeviceCurfewRule
+{
+    public string DeviceIp { get; set; } = string.Empty;
+    public string DeviceName { get; set; } = string.Empty;
+    public bool Enabled { get; set; } = true;
+    public string StartTime { get; set; } = "22:00";
+    public string EndTime { get; set; } = "07:00";
+    /// <summary>True = block all DNS/Proxy queries during curfew; False = block video, social &amp; gaming platforms only.</summary>
+    public bool BlockAllTraffic { get; set; } = true;
+
+    public bool IsActiveAt(DateTime localNow)
+    {
+        if (!Enabled || string.IsNullOrWhiteSpace(DeviceIp)) return false;
+        if (!TimeSpan.TryParse(StartTime, out var start) || !TimeSpan.TryParse(EndTime, out var end))
+            return false;
+
+        var current = localNow.TimeOfDay;
+        if (start == end) return false;
+        if (start < end)
+        {
+            return current >= start && current < end;
+        }
+        return current >= start || current < end;
+    }
+
+    public static bool IsEntertainmentDomain(string normalizedDomain)
+    {
+        if (string.IsNullOrWhiteSpace(normalizedDomain)) return false;
+        string d = normalizedDomain.ToLowerInvariant();
+        return d.Contains("youtube") || d.Contains("youtu.be") || d.Contains("googlevideo.com") ||
+               d.Contains("tiktok") || d.Contains("byteoversea") ||
+               d.Contains("netflix") || d.Contains("nflxvideo") ||
+               d.Contains("twitch") || d.Contains("instagram") ||
+               d.Contains("facebook") || d.Contains("fbcdn") ||
+               d.Contains("roblox") || d.Contains("discord") ||
+               d.Contains("reddit") || d.Contains("snapchat") ||
+               d.Contains("disneyplus") || d.Contains("primevideo");
     }
 }
