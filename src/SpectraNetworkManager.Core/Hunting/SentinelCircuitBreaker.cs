@@ -81,7 +81,7 @@ public sealed class SentinelCircuitBreaker
         }
 
         string fileName = !string.IsNullOrWhiteSpace(executablePath)
-            ? Path.GetFileName(executablePath)
+            ? BehaviorBaselineStore.ExtractFileNameCrossPlatform(executablePath)
             : (processName ?? string.Empty).Trim();
 
         if (!string.IsNullOrWhiteSpace(fileName) &&

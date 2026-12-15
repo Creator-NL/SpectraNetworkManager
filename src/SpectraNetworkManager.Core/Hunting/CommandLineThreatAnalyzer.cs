@@ -49,7 +49,9 @@ public static partial class CommandLineThreatAnalyzer
         bool hasVisibleWindow,
         SignatureInfo? signature = null)
     {
-        string proc = (processName ?? Path.GetFileName(exePath) ?? string.Empty).Trim();
+        string proc = (!string.IsNullOrWhiteSpace(processName)
+            ? processName
+            : BehaviorBaselineStore.ExtractFileNameCrossPlatform(exePath)).Trim();
         string procLower = proc.ToLowerInvariant();
         string parentLower = (parentName ?? string.Empty).Trim().ToLowerInvariant();
         string cmd = commandLine ?? string.Empty;

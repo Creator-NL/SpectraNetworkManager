@@ -20,6 +20,8 @@ public static unsafe class LlamaNative
 
     public static bool IsDllLoaded => _llamaHandle != IntPtr.Zero;
     public static bool IsCudaLoaded { get; private set; }
+    public static bool IsCoreCpuDllsLoaded { get; private set; }
+    public static bool IsCudaRuntimeMissing { get; private set; }
     public static string LoadedDllPath { get; private set; } = string.Empty;
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -56,6 +58,10 @@ public static unsafe class LlamaNative
                     SetDllDirectoryW(dir);
 
                     // 1. Pre-load core ggml dependencies in strict order
+                    bool baseLoaded = false;
+                    bool cpuLoaded = false;
+                    bool cudaSkipped = false;
+                    bool ggmlLoaded = false;
                     var priorityDlls = new[] { "ggml-base.dll", "ggml-cpu.dll", "ggml-cuda.dll", "ggml-vulkan.dll", "ggml.dll" };
                     foreach (var pDll in priorityDlls)
                     {
@@ -65,16 +71,32 @@ public static unsafe class LlamaNative
 
                         if (NativeLibrary.TryLoad(pPath, out _))
                         {
-                            if (pDll.Equals("ggml-cuda.dll", StringComparison.OrdinalIgnoreCase))
-                            {
+                            if (pDll.Equals("ggml-base.dll", StringComparison.OrdinalIgnoreCase))
+                                baseLoaded = true;
+                            else if (pDll.Equals("ggml-cpu.dll", StringComparison.OrdinalIgnoreCase))
+                                cpuLoaded = true;
+                            else if (pDll.Equals("ggml-cuda.dll", StringComparison.OrdinalIgnoreCase))
                                 IsCudaLoaded = true;
-                            }
+                            else if (pDll.Equals("ggml.dll", StringComparison.OrdinalIgnoreCase))
+                                ggmlLoaded = true;
+
                             logger?.Invoke($"[NATIVE DLL] Pre-loaded dependency: {pDll}");
                         }
                         else if (pDll.Equals("ggml-cuda.dll", StringComparison.OrdinalIgnoreCase))
                         {
+                            cudaSkipped = true;
                             logger?.Invoke("[NATIVE DLL INFO] CUDA backend skipped (CUDA 13 runtime or NVIDIA driver unavailable); falling back to CPU (ggml-cpu.dll).");
                         }
+                        else if (pDll.Equals("ggml.dll", StringComparison.OrdinalIgnoreCase) && cudaSkipped && baseLoaded && cpuLoaded)
+                        {
+                            IsCudaRuntimeMissing = true;
+                            logger?.Invoke("[NATIVE DLL INFO] Bundled ggml.dll statically links ggml-cuda.dll (CUDA 13 / cublas64_13.dll), which is unavailable on this host.");
+                        }
+                    }
+
+                    if (baseLoaded && cpuLoaded)
+                    {
+                        IsCoreCpuDllsLoaded = true;
                     }
 
                     // 2. Pre-load any optional sibling DLLs if bundled alongside the engine
@@ -94,6 +116,7 @@ public static unsafe class LlamaNative
                     // 3. Load llama.dll
                     if (NativeLibrary.TryLoad(llamaPath, out _llamaHandle) && _llamaHandle != IntPtr.Zero)
                     {
+                        IsCudaRuntimeMissing = false;
                         LoadedDllPath = llamaPath;
                         logger?.Invoke($"[NATIVE DLL] Successfully loaded native engine: {llamaPath}");
 
@@ -105,6 +128,10 @@ public static unsafe class LlamaNative
                         }
 
                         return true;
+                    }
+                    else if (!ggmlLoaded && cudaSkipped && baseLoaded && cpuLoaded)
+                    {
+                        IsCudaRuntimeMissing = true;
                     }
                 }
                 catch (Exception ex)

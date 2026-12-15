@@ -42,12 +42,24 @@ public sealed class BehaviorBaselineStore
                trimmed.Equals("unknown", StringComparison.OrdinalIgnoreCase);
     }
 
+    public static string ExtractFileNameCrossPlatform(string? pathOrName)
+    {
+        if (string.IsNullOrWhiteSpace(pathOrName))
+            return string.Empty;
+
+        string trimmed = pathOrName.Trim();
+        int lastSep = trimmed.LastIndexOfAny(['\\', '/']);
+        return lastSep >= 0 && lastSep + 1 < trimmed.Length
+            ? trimmed[(lastSep + 1)..]
+            : trimmed;
+    }
+
     public static string NormalizeProgramKey(string? executablePath, string? processName)
     {
         if (!string.IsNullOrWhiteSpace(executablePath))
             return executablePath.Trim().ToLowerInvariant();
 
-        string name = string.IsNullOrWhiteSpace(processName) ? "unknown" : Path.GetFileName(processName.Trim());
+        string name = string.IsNullOrWhiteSpace(processName) ? "unknown" : ExtractFileNameCrossPlatform(processName);
         return $"name:{name.ToLowerInvariant()}";
     }
 
@@ -56,7 +68,7 @@ public sealed class BehaviorBaselineStore
         if (string.IsNullOrWhiteSpace(processName))
             return string.Empty;
 
-        string trimmed = Path.GetFileName(processName.Trim());
+        string trimmed = ExtractFileNameCrossPlatform(processName);
         if (string.IsNullOrWhiteSpace(trimmed) || IsSyntheticProcessName(trimmed) || trimmed.Contains(' '))
             return trimmed;
 
@@ -409,7 +421,7 @@ public sealed class BehaviorBaselineStore
         string key = NormalizeProgramKey(trigger.ExecutablePath, trigger.ProcessName);
         var now = trigger.ObservedAtUtc == default ? DateTimeOffset.UtcNow : trigger.ObservedAtUtc;
         string procName = string.IsNullOrWhiteSpace(trigger.ProcessName)
-            ? (Path.GetFileName(trigger.ExecutablePath) ?? "unknown")
+            ? (string.IsNullOrWhiteSpace(trigger.ExecutablePath) ? "unknown" : ExtractFileNameCrossPlatform(trigger.ExecutablePath))
             : trigger.ProcessName.Trim();
 
         lock (_sync)
@@ -496,7 +508,9 @@ public sealed class BehaviorBaselineStore
                 var synthetic = new SentinelTriggerEvent
                 {
                     TriggerKind = SentinelTriggerKind.ManualAudit,
-                    ProcessName = processName ?? Path.GetFileName(executablePath) ?? "unknown",
+                    ProcessName = !string.IsNullOrWhiteSpace(processName)
+                        ? processName
+                        : (!string.IsNullOrWhiteSpace(executablePath) ? ExtractFileNameCrossPlatform(executablePath) : "unknown"),
                     ExecutablePath = executablePath,
                     ObservedAtUtc = DateTimeOffset.UtcNow
                 };
@@ -962,7 +976,7 @@ public sealed class BehaviorBaselineStore
             return true;
         }
 
-        string exeBase = Path.GetFileName(!string.IsNullOrWhiteSpace(rec.ExecutablePath) ? rec.ExecutablePath : rec.ProcessName);
+        string exeBase = ExtractFileNameCrossPlatform(!string.IsNullOrWhiteSpace(rec.ExecutablePath) ? rec.ExecutablePath : rec.ProcessName);
         if (!exeBase.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
             exeBase += ".exe";
         bool isKnownJit = KnownJitBasenamesForCleanup.Contains(exeBase);

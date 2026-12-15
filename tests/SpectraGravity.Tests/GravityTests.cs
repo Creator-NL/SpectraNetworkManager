@@ -164,18 +164,30 @@ public class LlamaNativeTests
         Assert.Equal(AppContext.BaseDirectory, dirs[1]);
 
         Assert.True(File.Exists(Path.Combine(dirs[0], "llama.dll")), "Bundled Engine\\llama.dll was not copied to output.");
+        Assert.True(File.Exists(Path.Combine(dirs[0], "ggml.dll")), "Bundled Engine\\ggml.dll was not copied to output.");
+        Assert.True(File.Exists(Path.Combine(dirs[0], "ggml-base.dll")), "Bundled Engine\\ggml-base.dll was not copied to output.");
         Assert.True(File.Exists(Path.Combine(dirs[0], "ggml-cpu.dll")), "Bundled Engine\\ggml-cpu.dll was not copied to output.");
         Assert.True(File.Exists(Path.Combine(dirs[0], "ggml-cuda.dll")), "Bundled Engine\\ggml-cuda.dll was not copied to output.");
 
         var logs = new List<string>();
         bool loaded = LlamaNative.EnsureLoaded(logs.Add);
-        Assert.True(loaded, string.Join(Environment.NewLine, logs));
-        Assert.True(LlamaNative.IsDllLoaded);
-        Assert.True(File.Exists(LlamaNative.LoadedDllPath));
+        Assert.True(LlamaNative.IsCoreCpuDllsLoaded, string.Join(Environment.NewLine, logs));
 
-        string summary = LlamaNative.VerifyNativeSummary();
-        Assert.Contains("IsDllLoaded: True", summary, StringComparison.Ordinal);
-        Assert.Contains("ModelParams:", summary, StringComparison.Ordinal);
+        if (loaded)
+        {
+            Assert.True(LlamaNative.IsDllLoaded);
+            Assert.True(File.Exists(LlamaNative.LoadedDllPath));
+
+            string summary = LlamaNative.VerifyNativeSummary();
+            Assert.Contains("IsDllLoaded: True", summary, StringComparison.Ordinal);
+            Assert.Contains("ModelParams:", summary, StringComparison.Ordinal);
+        }
+        else
+        {
+            // Headless non-GPU CI runners (e.g., GitHub windows-latest) lack CUDA 13 cublas64_13.dll
+            // statically linked by the bundled CUDA build of ggml.dll. Only accept that specific case.
+            Assert.True(LlamaNative.IsCudaRuntimeMissing, string.Join(Environment.NewLine, logs));
+        }
     }
 }
 

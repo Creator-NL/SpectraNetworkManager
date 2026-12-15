@@ -27,9 +27,9 @@ Welcome! This hands-on guide walks through every major feature in **SpectraNetwo
 
 ### Release Artifacts
 - **Windows Installer:** `installer\output\SpectraNetworkManager-v2.6.0-Setup.exe`
-  - SHA-256: `E695F9E05F65DAE419B01574F47549B29ABFAC4CFFDEC14D2A57C5425FBA48AF`
+  - SHA-256: `F8FFD1974C7C24AB6E0324EA2C650D064312A57156E9D9C85BCB73A566941B70`
 - **Portable Archive:** `installer\output\SpectraNetworkManager-v2.6.0-Portable.zip`
-  - SHA-256: `1A34546A7C2453D234C235CCE4565765E85716CD6818648D9357480D2954E216`
+  - SHA-256: `83D4FF1DC6072BFD7F0659C92C18012C2621AD95460ECC84F3BF3732487E3FA8`
 
 ### Test Steps
 1. Optionally verify the checksum in PowerShell:
