@@ -253,6 +253,8 @@ public static class BrowserExtensionHost
             blockYouTubeAds = guardManager.Config.BlockYouTubeAds,
             blockYouTubeAnnotations = guardManager.Config.BlockYouTubeAnnotations,
             blockYouTubeShorts = guardManager.Config.BlockYouTubeShorts && guardManager.Config.CustomRules.Any(r => r.Id == "yt-shorts" && r.Enabled),
+            blockYouTubeStreams = guardManager.Config.BlockYouTubeVideoStreams && guardManager.Config.CustomRules.Any(r => r.Id == "yt-video-stream" && r.Enabled),
+            autoSkipBlockedOnAutoplay = guardManager.Config.AutoSkipBlockedYouTubeAutoplay,
             placeholder = guardManager.Config.ShowInPagePlaceholder,
             autoApprovePicker = guardManager.Config.AutoApproveElementPickerBlocks,
             rulesJson = guardManager.ExportMv3DynamicRulesJson(),
@@ -262,7 +264,22 @@ public static class BrowserExtensionHost
                 bool hasCss = !string.IsNullOrWhiteSpace(r.CssSelector);
                 string videoId = "";
                 bool hasVideoId = hasPattern && BrowserGuardManager.TryExtractYouTubeVideoId(r.Pattern, out videoId);
+
+                string cHandle = r.CreatorHandle ?? "";
+                string cChanId = r.CreatorChannelId ?? "";
+                if (hasPattern && string.IsNullOrWhiteSpace(cHandle) && string.IsNullOrWhiteSpace(cChanId) &&
+                    BrowserGuardManager.TryExtractYouTubeCreator(r.Pattern, out string parsedLabel, out _, out bool parsedIsChan))
+                {
+                    if (parsedIsChan) cChanId = parsedLabel;
+                    else cHandle = parsedLabel.ToLowerInvariant();
+                }
+
+                bool isCreatorRule = !string.IsNullOrWhiteSpace(cHandle)
+                                  || !string.IsNullOrWhiteSpace(cChanId)
+                                  || string.Equals(r.ResourceType, "creator", StringComparison.OrdinalIgnoreCase);
+
                 bool isPageNavRule = hasPattern && (hasVideoId
+                    || isCreatorRule
                     || string.Equals(r.ResourceType, "all", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(r.ResourceType, "main_frame", StringComparison.OrdinalIgnoreCase));
 
@@ -272,12 +289,15 @@ public static class BrowserExtensionHost
                     pattern = r.Pattern,
                     url = isPageNavRule ? r.Pattern : "",
                     videoId = hasVideoId ? videoId : null,
+                    creatorHandle = !string.IsNullOrWhiteSpace(cHandle) ? cHandle : null,
+                    creatorChannelId = !string.IsNullOrWhiteSpace(cChanId) ? cChanId : null,
+                    creatorName = !string.IsNullOrWhiteSpace(r.CreatorName) ? r.CreatorName : null,
                     title = r.Title,
                     action = r.Action.ToString().ToLowerInvariant(),
                     resourceType = r.ResourceType,
                     cssSelector = r.CssSelector,
                     // Never send domain on URL/pattern rules so older/signed extensions never treat a single
-                    // picked YouTube video rule as a whole-domain block for youtube.com.
+                    // picked YouTube video or creator rule as a whole-domain block for youtube.com.
                     domain = (!hasPattern && (hasCss || !string.IsNullOrWhiteSpace(r.Domain))) ? r.Domain : "",
                     restoreBodyScroll = r.RestoreBodyScroll,
                     source = r.Source
@@ -289,7 +309,8 @@ public static class BrowserExtensionHost
     internal static async Task<string> ProcessNativeMessageAsync(
         string requestJson,
         BrowserGuardManager guardManager,
-        CancellationToken ct)
+        CancellationToken ct,
+        BrowserGuardSessionStore? sessionStore = null)
     {
         try
         {
@@ -313,6 +334,11 @@ public static class BrowserExtensionHost
                         bool toggleOn = enProp.GetBoolean();
                         if (toggleId == "yt-ads")
                             guardManager.ToggleYouTubeAdRules(toggleOn);
+                        else if (toggleId == "yt-autoskip-blocked")
+                        {
+                            guardManager.Config.AutoSkipBlockedYouTubeAutoplay = toggleOn;
+                            guardManager.Save();
+                        }
                         else
                             guardManager.ToggleRule(toggleId, toggleOn);
 
@@ -324,9 +350,19 @@ public static class BrowserExtensionHost
                     string pUrl = root.TryGetProperty("url", out var uP) ? uP.GetString() ?? "" : "";
                     string pTitle = root.TryGetProperty("title", out var tP) ? tP.GetString() ?? "" : "";
                     string pDomain = root.TryGetProperty("domain", out var dP) ? dP.GetString() ?? "" : "";
+                    string pCreatorHandle = root.TryGetProperty("creatorHandle", out var chP) ? chP.GetString() ?? "" : "";
+                    string pCreatorChanId = root.TryGetProperty("creatorChannelId", out var ccP) ? ccP.GetString() ?? "" : "";
+                    string pCreatorName = root.TryGetProperty("creatorName", out var cnP) ? cnP.GetString() ?? "" : "";
 
                     guardManager.Load();
-                    bool autoApproved = guardManager.HandleElementPickerRequest(pUrl, pTitle, pDomain, out string rId);
+                    bool autoApproved = guardManager.HandleElementPickerRequest(
+                        pUrl,
+                        pTitle,
+                        pDomain,
+                        out string rId,
+                        pCreatorHandle,
+                        pCreatorChanId,
+                        pCreatorName);
 
                     WindowsPipeSecurityHelper.TrySendSingleInstanceCommand("BROWSER_GUARD_CHANGED");
 
@@ -368,6 +404,28 @@ public static class BrowserExtensionHost
                         actionTakenSummary = result.ActionTakenSummary,
                         layoutRepairSummary = result.LayoutRepairSummary,
                         rulesUpdate = BuildRulesUpdatePayload(guardManager)
+                    });
+                }
+
+                case "save_diagnostic_session":
+                {
+                    var sessionEl = root.TryGetProperty("session", out var sProp) ? sProp : root;
+                    var session = JsonSerializer.Deserialize<BrowserGuardDiagnosticSession>(sessionEl.GetRawText(), CaseInsensitiveJsonOpts)
+                                  ?? new BrowserGuardDiagnosticSession();
+
+                    var store = sessionStore ?? new BrowserGuardSessionStore();
+                    var saved = store.SaveSession(session);
+
+                    WindowsPipeSecurityHelper.TrySendSingleInstanceCommand("BROWSER_SESSION_SAVED");
+
+                    return JsonSerializer.Serialize(new
+                    {
+                        type = "save_diagnostic_session_ack",
+                        ok = true,
+                        sessionId = saved.SessionId,
+                        fileName = saved.FileName,
+                        eventCount = saved.EventCount,
+                        anomalies = saved.AnomaliesDetected
                     });
                 }
 

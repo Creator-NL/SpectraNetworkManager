@@ -1145,8 +1145,11 @@
                         <RadioButton x:Name="ProgramsSubTabActive" Content="📦 Active" GroupName="programsSub" IsChecked="True"
                                      Margin="0,0,18,0" FontWeight="Bold" Foreground="{StaticResource Cyan}" Checked="OnProgramsSubTabChanged"/>
                         <RadioButton x:Name="ProgramsSubTabStartup" Content="🚀 Startup &amp; Persistence (Auto-Start)" GroupName="programsSub"
-                                     Margin="0,0,16,0" FontWeight="Bold" Foreground="{StaticResource Purple}" Checked="OnProgramsSubTabChanged"
+                                     Margin="0,0,18,0" FontWeight="Bold" Foreground="{StaticResource Purple}" Checked="OnProgramsSubTabChanged"
                                      ToolTip="View and control every auto-start entry across Windows Registry, Task Scheduler, MSIX / Store apps, Startup folders, and 3rd-party Services."/>
+                        <RadioButton x:Name="ProgramsSubTabControlledInstall" Content="🧪 Controlled Install" GroupName="programsSub"
+                                     Margin="0,0,16,0" FontWeight="Bold" Foreground="{StaticResource Green}" Checked="OnProgramsSubTabChanged"
+                                     ToolTip="Launch or attach to any .exe / .msi installer in a monitored session to record every created file, Registry change, Windows Service, kernel driver, startup entry, child process, and network connection — with 1-click Controlled Uninstall &amp; Leftover Sweep."/>
                     </StackPanel>
                 </DockPanel>
             </Border>
@@ -1533,6 +1536,361 @@
                             </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
+                </Border>
+            </Grid>
+        </Grid>
+
+        <!-- Sub-Panel 2: Controlled Install & Clean Uninstall Manager (inside Programs) -->
+        <Grid x:Name="ProgramsControlledInstallSubPanel" Grid.Row="1" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <!-- Top Launcher, Guardrails & Live Session Monitor Card -->
+            <Border Grid.Row="0" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="6" Padding="12,10" Margin="0,0,0,10">
+                <StackPanel>
+                    <DockPanel LastChildFill="True" Margin="0,0,0,8">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="ControlledInstallStartBtn" Content="▶ Start Controlled Install" Padding="14,5" Margin="0,0,6,0"
+                                    FontWeight="Bold" Foreground="{StaticResource Green}" Click="OnStartControlledInstallClick"
+                                    ToolTip="Captures a pre-install system snapshot, applies your selected guardrails, launches the installer, and tracks its full child process tree, files, Registry keys, services, drivers, startup hooks, and network activity."/>
+                            <Button x:Name="ControlledInstallAttachBtn" Content="🔗 Attach Running..." Padding="12,5" Margin="0,0,6,0"
+                                    Foreground="{StaticResource Cyan}" Click="OnAttachControlledInstallClick"
+                                    ToolTip="Attach Controlled Install monitoring to an installer process that is already running."/>
+                            <Button x:Name="ControlledInstallFinishBtn" Content="⏹ Finish &amp; Save Report" Padding="14,5" Margin="0,0,6,0"
+                                    FontWeight="Bold" Foreground="{StaticResource Cyan}" IsEnabled="False" Click="OnFinishControlledInstallClick"
+                                    ToolTip="Computes the post-install Registry, Service, Driver, Startup, and File diffs, hashes dropped binaries, removes temporary Offline Sandbox rules, and saves the forensic install manifest."/>
+                            <Button x:Name="ControlledInstallCancelBtn" Content="✕ Cancel" Padding="10,5"
+                                    Foreground="{StaticResource Magenta}" IsEnabled="False" Click="OnCancelControlledInstallClick"
+                                    ToolTip="Stops monitoring without saving a manifest and clears any temporary Offline Sandbox firewall rules."/>
+                        </StackPanel>
+
+                        <Grid Margin="0,0,10,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="150"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Installer:" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{StaticResource Cyan}" Margin="0,0,8,0"/>
+                            <TextBox x:Name="ControlledInstallPathBox" Grid.Column="1" VerticalContentAlignment="Center" Margin="0,0,6,0"
+                                     ToolTip="Full path to the .exe, .msi, or .msp setup file to monitor"/>
+                            <Button Grid.Column="2" Content="📁 Browse .exe / .msi..." Padding="10,4" Margin="0,0,12,0" Click="OnBrowseControlledInstallerClick"
+                                    ToolTip="Select an .exe, .msi, or .msp installer file on disk"/>
+                            <TextBlock Grid.Column="3" Text="Args:" VerticalAlignment="Center" Foreground="{StaticResource Muted}" Margin="0,0,6,0"/>
+                            <TextBox x:Name="ControlledInstallArgsBox" Grid.Column="4" VerticalContentAlignment="Center"
+                                     ToolTip="Optional command-line arguments passed to the installer (e.g. /S, /quiet, /DIR=...)"/>
+                        </Grid>
+                    </DockPanel>
+
+                    <!-- Pre-Install Guardrails Row -->
+                    <WrapPanel VerticalAlignment="Center">
+                        <TextBlock Text="GUARDRAILS:" FontSize="11" FontWeight="Bold" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                        <CheckBox x:Name="ControlledInstallOfflineSandboxCheck" Content="🌐 Offline Install Sandbox (Block installer internet)"
+                                  VerticalAlignment="Center" Margin="0,0,18,0"
+                                  ToolTip="Temporarily blocks outbound/inbound internet access for the installer and any child processes it spawns during installation (removes temporary rules automatically when finished). Requires Administrator."/>
+                        <CheckBox x:Name="ControlledInstallAutoDisableStartupCheck" Content="🚀 Auto-Disable New Startup Items"
+                                  VerticalAlignment="Center" Margin="0,0,18,0"
+                                  ToolTip="Automatically disables any new Registry Run, Startup folder, Scheduled Task, or MSIX auto-start entries added by the installer while logging them in the report."/>
+                        <CheckBox x:Name="ControlledInstallRestorePointCheck" Content="💾 Create System Restore Point"
+                                  VerticalAlignment="Center" Margin="0,0,18,0"
+                                  ToolTip="Creates a Windows System Restore Point right before launching the installer (requires Administrator and Windows System Protection enabled)."/>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="Post-Install Firewall:" FontSize="11.5" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <ComboBox x:Name="ControlledInstallFirewallCombo" Width="195" SelectedIndex="0" VerticalAlignment="Center"
+                                      ToolTip="Choose whether newly installed application executables should remain in Ask Mode, be pre-blocked in Windows Firewall, or pre-allowed.">
+                                <ComboBoxItem Content="Ask Mode (Default)" Tag="AskMode"/>
+                                <ComboBoxItem Content="Block Installed App Internet" Tag="BlockInternet"/>
+                                <ComboBoxItem Content="Allow Installed App Internet" Tag="AllowInternet"/>
+                            </ComboBox>
+                        </StackPanel>
+                    </WrapPanel>
+
+                    <!-- Live Monitoring Banner (visible while a session is active or has activity) -->
+                    <Border x:Name="ControlledInstallSessionBanner" Visibility="Collapsed" Background="{StaticResource Bg}" BorderBrush="{StaticResource Cyan}"
+                            BorderThickness="1" CornerRadius="4" Padding="10,8" Margin="0,10,0,0">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <DockPanel Grid.Row="0" LastChildFill="True" Margin="0,0,0,4">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock x:Name="ControlledInstallLiveStatsText" Text="Processes: 0  •  Files: 0  •  Network: 0"
+                                               FontSize="11.5" FontFamily="Consolas" Foreground="{StaticResource Cyan}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <TextBlock x:Name="ControlledInstallLiveStatusText" Text="🟢 Controlled Install session active..."
+                                           FontSize="12" FontWeight="Bold" Foreground="{StaticResource Green}" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <TextBox x:Name="ControlledInstallLiveLogBox" Grid.Row="1" Height="62" IsReadOnly="True"
+                                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                                     FontFamily="Consolas" FontSize="11" Background="#090C14" Foreground="{StaticResource Muted}"
+                                     BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="6,4" TextWrapping="NoWrap"/>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+            </Border>
+
+            <!-- Bottom Split: Recorded Installs Vault (Left) + Tabbed Forensic Footprint Inspector (Right) -->
+            <Grid Grid.Row="1">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="430" MinWidth="300" MaxWidth="650"/>
+                    <ColumnDefinition Width="6"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Left: Recorded Controlled Installs List -->
+                <Border Grid.Column="0" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="6" Padding="8">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <DockPanel Grid.Row="0" Margin="0,0,0,8" LastChildFill="True">
+                            <Button DockPanel.Dock="Right" Content="🔄" Padding="8,4" Margin="6,0,0,0" Click="OnRefreshControlledInstallsClick"
+                                    ToolTip="Reload recorded Controlled Install manifests from disk"/>
+                            <Grid>
+                                <TextBox x:Name="ControlledInstallsSearchBox" VerticalContentAlignment="Center" TextChanged="OnControlledInstallsFilterChanged"
+                                         ToolTip="Filter recorded installs by application name, publisher, or path"/>
+                                <TextBlock Text="Search recorded installs..." IsHitTestVisible="False"
+                                           Foreground="{StaticResource Muted}" Margin="9,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Text, ElementName=ControlledInstallsSearchBox}" Value="">
+                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Grid>
+                        </DockPanel>
+
+                        <DataGrid x:Name="ControlledInstallsGrid" Grid.Row="1" SelectionMode="Single"
+                                  SelectionChanged="OnControlledInstallSelectionChanged">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="PROGRAM" Binding="{Binding AppNameDisplay, Mode=OneWay}" Width="145"/>
+                                <DataGridTextColumn Header="DATE" Binding="{Binding DateDisplay, Mode=OneWay}" Width="105"/>
+                                <DataGridTextColumn Header="FILES" Binding="{Binding FileCount, Mode=OneWay}" Width="55"/>
+                                <DataGridTextColumn Header="REG" Binding="{Binding RegistryChangeCount, Mode=OneWay}" Width="55"/>
+                                <DataGridTextColumn Header="SVC/DRV" Binding="{Binding ServiceDriverDisplay, Mode=OneWay}" Width="68"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+                </Border>
+
+                <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch" Background="Transparent"
+                              ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" Cursor="SizeWE"/>
+
+                <!-- Right: Forensic Install Footprint Inspector -->
+                <Border Grid.Column="2" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="6" Padding="12,10">
+                    <Grid>
+                        <!-- Empty State Placeholder -->
+                        <Border x:Name="ControlledInstallPlaceholder" Background="{StaticResource Bg}" BorderBrush="{StaticResource Line}"
+                                BorderThickness="1" CornerRadius="6" Padding="24" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="540">
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="🧪" FontSize="34" HorizontalAlignment="Center" Margin="0,0,0,10"/>
+                                <TextBlock Text="Controlled Install &amp; Clean Rollback Manager" FontSize="15" FontWeight="Bold"
+                                           Foreground="{StaticResource Green}" HorizontalAlignment="Center" Margin="0,0,0,6"/>
+                                <TextBlock Text="Select an .exe or .msi setup file above and click 'Start Controlled Install' (or click any recorded installation on the left) to see every file written to disk, SHA-256 &amp; Authenticode signers, Registry modifications, new Windows Services &amp; kernel drivers (.sys), auto-start entries, spawned child processes, and installer network connections."
+                                           FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap" TextAlignment="Center" LineHeight="18"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Selected Manifest Inspector -->
+                        <Grid x:Name="ControlledInstallDetailsPanel" Visibility="Collapsed">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+
+                            <!-- Header & Action Switchboard -->
+                            <Border Grid.Row="0" Background="{StaticResource Bg}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                    CornerRadius="4" Padding="10,8" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <DockPanel LastChildFill="True" Margin="0,0,0,4">
+                                        <TextBlock x:Name="CiInspectorDateBadge" DockPanel.Dock="Right" FontSize="11" FontFamily="Consolas"
+                                                   Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="CiInspectorTitleText" FontSize="15" FontWeight="Bold" Foreground="{StaticResource Cyan}" TextWrapping="Wrap"/>
+                                    </DockPanel>
+                                    <TextBlock x:Name="CiInspectorSubtitleText" FontSize="11.5" Foreground="{StaticResource Text}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+
+                                    <WrapPanel>
+                                        <Button Content="✨ Audit Install with Spectra AI" Padding="10,4" Margin="0,0,6,4"
+                                                FontWeight="SemiBold" Foreground="{StaticResource Cyan}" Click="OnAuditControlledInstallAiClick"
+                                                ToolTip="Sends this installation's full forensic footprint (binaries, signers, services, kernel drivers, Registry persistence, and network callouts) to Spectra AI for security analysis."/>
+                                        <Button Content="🧹 Controlled Uninstall &amp; Sweep Leftovers..." Padding="10,4" Margin="0,0,6,4"
+                                                FontWeight="Bold" Foreground="{StaticResource Magenta}" Click="OnControlledUninstallSweepClick"
+                                                ToolTip="Runs the official uninstaller (if present) and scans every recorded file, folder, shortcut, and Registry entry so you can preview and sweep leftovers clean."/>
+                                        <Button Content="🚫 Block App in Firewall" Padding="10,4" Margin="0,0,6,4"
+                                                Foreground="{StaticResource Amber}" Click="OnBlockControlledInstallAppClick"
+                                                ToolTip="Blocks the installed primary executable in Windows Firewall."/>
+                                        <Button Content="🟢 Allow App in Firewall" Padding="10,4" Margin="0,0,6,4"
+                                                Foreground="{StaticResource Green}" Click="OnAllowControlledInstallAppClick"
+                                                ToolTip="Allows the installed primary executable in Spectra Firewall rules."/>
+                                        <Button Content="📂 Open Install Folder" Padding="10,4" Margin="0,0,6,4"
+                                                Click="OnOpenControlledInstallFolderClick"
+                                                ToolTip="Opens the recorded installation directory or primary executable in Windows Explorer."/>
+                                        <Button Content="📄 Export HTML" Padding="10,4" Margin="0,0,6,4"
+                                                Click="OnExportControlledInstallHtmlClick"
+                                                ToolTip="Exports a standalone dark-themed forensic HTML report of this Controlled Install."/>
+                                        <Button Content="📋 Export JSON" Padding="10,4" Margin="0,0,6,4"
+                                                Click="OnExportControlledInstallJsonClick"
+                                                ToolTip="Exports the complete raw JSON manifest."/>
+                                        <Button Content="🗑️ Delete Record" Padding="10,4" Margin="0,0,0,4"
+                                                Foreground="{StaticResource Muted}" Click="OnDeleteControlledInstallRecordClick"
+                                                ToolTip="Deletes this recorded manifest from the Controlled Install history list (does not uninstall the app)."/>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Footprint Sub-Tab Selector & Detail Search Filter -->
+                            <Border Grid.Row="1" Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                    CornerRadius="4" Padding="8,5" Margin="0,0,0,8">
+                                <DockPanel LastChildFill="False">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <RadioButton x:Name="CiDetailTabOverview" Content="📋 Overview" GroupName="ciDetailTabs" IsChecked="True"
+                                                     Margin="0,0,14,0" FontWeight="SemiBold" Foreground="{StaticResource Cyan}" Checked="OnControlledInstallDetailTabChanged"/>
+                                        <RadioButton x:Name="CiDetailTabFiles" Content="📁 Files &amp; Binaries" GroupName="ciDetailTabs"
+                                                     Margin="0,0,14,0" FontWeight="SemiBold" Foreground="{StaticResource Green}" Checked="OnControlledInstallDetailTabChanged"/>
+                                        <RadioButton x:Name="CiDetailTabRegistry" Content="🗝️ Registry" GroupName="ciDetailTabs"
+                                                     Margin="0,0,14,0" FontWeight="SemiBold" Foreground="{StaticResource Purple}" Checked="OnControlledInstallDetailTabChanged"/>
+                                        <RadioButton x:Name="CiDetailTabPersistence" Content="⚙️ Services, Drivers &amp; Startup" GroupName="ciDetailTabs"
+                                                     Margin="0,0,14,0" FontWeight="SemiBold" Foreground="{StaticResource Amber}" Checked="OnControlledInstallDetailTabChanged"/>
+                                        <RadioButton x:Name="CiDetailTabProcNet" Content="🌳 Processes &amp; 🌐 Network" GroupName="ciDetailTabs"
+                                                     Margin="0,0,10,0" FontWeight="SemiBold" Foreground="{StaticResource Text}" Checked="OnControlledInstallDetailTabChanged"/>
+                                    </StackPanel>
+
+                                    <Grid DockPanel.Dock="Right" Width="195" VerticalAlignment="Center">
+                                        <TextBox x:Name="ControlledInstallDetailSearchBox" VerticalContentAlignment="Center"
+                                                 TextChanged="OnControlledInstallDetailFilterChanged"
+                                                 ToolTip="Filter files, Registry keys, services, processes, or network endpoints"/>
+                                        <TextBlock Text="Filter footprint items..." IsHitTestVisible="False"
+                                                   Foreground="{StaticResource Muted}" Margin="8,0,0,0" VerticalAlignment="Center">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Text, ElementName=ControlledInstallDetailSearchBox}" Value="">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Grid>
+
+                                    <ComboBox x:Name="CiRegistryCategoryCombo" DockPanel.Dock="Right" Width="155" Margin="0,0,8,0"
+                                              SelectedIndex="0" Visibility="Collapsed" SelectionChanged="OnControlledInstallDetailFilterChanged"
+                                              ToolTip="Filter Registry changes by category">
+                                        <ComboBoxItem Content="All Categories" Tag="All"/>
+                                        <ComboBoxItem Content="Software" Tag="Software"/>
+                                        <ComboBoxItem Content="Uninstall" Tag="Uninstall"/>
+                                        <ComboBoxItem Content="Startup / Run" Tag="StartupPersistence"/>
+                                        <ComboBoxItem Content="Services &amp; Drivers" Tag="ServiceOrDriver"/>
+                                        <ComboBoxItem Content="Shell / File Assoc" Tag="FileAssociationOrShell"/>
+                                        <ComboBoxItem Content="Environment / PATH" Tag="EnvironmentOrPath"/>
+                                    </ComboBox>
+                                </DockPanel>
+                            </Border>
+
+                            <!-- Detail Views Container -->
+                            <Grid Grid.Row="2">
+                                <!-- 1. Overview -->
+                                <ScrollViewer x:Name="CiOverviewPanel" VerticalScrollBarVisibility="Auto" Visibility="Visible">
+                                    <TextBox x:Name="CiOverviewSummaryBox" IsReadOnly="True" TextWrapping="Wrap"
+                                             FontFamily="Consolas" FontSize="12" Background="{StaticResource Bg}"
+                                             Foreground="{StaticResource Text}" BorderBrush="{StaticResource Line}"
+                                             BorderThickness="1" Padding="12,10" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"/>
+                                </ScrollViewer>
+
+                                <!-- 2. Files & Binaries -->
+                                <DataGrid x:Name="CiFilesGrid" Visibility="Collapsed" SelectionMode="Single">
+                                    <DataGrid.ContextMenu>
+                                        <ContextMenu>
+                                            <MenuItem Header="📂 Open File Location" Click="OnCiFileOpenLocationClick"/>
+                                            <MenuItem Header="🛡️ Check SHA-256 on VirusTotal" Click="OnCiFileVirusTotalClick"/>
+                                            <MenuItem Header="🚫 Block Executable in Firewall" Click="OnCiFileBlockFirewallClick"/>
+                                            <Separator/>
+                                            <MenuItem Header="📋 Copy File Path" Click="OnCiFileCopyPathClick"/>
+                                            <MenuItem Header="📋 Copy SHA-256 Hash" Click="OnCiFileCopyHashClick"/>
+                                        </ContextMenu>
+                                    </DataGrid.ContextMenu>
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="CHANGE" Binding="{Binding ChangeKind, Mode=OneWay}" Width="82"/>
+                                        <DataGridTextColumn Header="SIZE" Binding="{Binding SizeDisplay, Mode=OneWay}" Width="85"/>
+                                        <DataGridTextColumn Header="SIGNER" Binding="{Binding SignerSummary, Mode=OneWay}" Width="195"/>
+                                        <DataGridTextColumn Header="PATH" Binding="{Binding Path, Mode=OneWay}" Width="*"/>
+                                        <DataGridTextColumn Header="SHA-256" Binding="{Binding Sha256Short, Mode=OneWay}" Width="135"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+
+                                <!-- 3. Registry Changes -->
+                                <DataGrid x:Name="CiRegistryGrid" Visibility="Collapsed" SelectionMode="Single">
+                                    <DataGrid.ContextMenu>
+                                        <ContextMenu>
+                                            <MenuItem Header="📋 Copy Registry Key Path" Click="OnCiRegCopyKeyClick"/>
+                                            <MenuItem Header="📋 Copy Value Data" Click="OnCiRegCopyValueClick"/>
+                                        </ContextMenu>
+                                    </DataGrid.ContextMenu>
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="CATEGORY" Binding="{Binding Category, Mode=OneWay}" Width="135"/>
+                                        <DataGridTextColumn Header="CHANGE" Binding="{Binding ChangeKind, Mode=OneWay}" Width="105"/>
+                                        <DataGridTextColumn Header="KEY PATH" Binding="{Binding KeyPath, Mode=OneWay}" Width="310"/>
+                                        <DataGridTextColumn Header="VALUE" Binding="{Binding ValueName, Mode=OneWay}" Width="140"/>
+                                        <DataGridTextColumn Header="NEW DATA" Binding="{Binding NewValue, Mode=OneWay}" Width="*"/>
+                                        <DataGridTextColumn Header="OLD DATA" Binding="{Binding OldValue, Mode=OneWay}" Width="140"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+
+                                <!-- 4. Services, Kernel Drivers & Startup -->
+                                <DataGrid x:Name="CiPersistenceGrid" Visibility="Collapsed" SelectionMode="Single">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="KIND" Binding="{Binding KindDisplay, Mode=OneWay}" Width="140"/>
+                                        <DataGridTextColumn Header="GUARDRAIL" Binding="{Binding GuardrailDisplay, Mode=OneWay}" Width="125"/>
+                                        <DataGridTextColumn Header="NAME" Binding="{Binding Name, Mode=OneWay}" Width="210"/>
+                                        <DataGridTextColumn Header="LOCATION / START TYPE" Binding="{Binding LocationOrStartType, Mode=OneWay}" Width="190"/>
+                                        <DataGridTextColumn Header="TARGET / IMAGE PATH" Binding="{Binding TargetPath, Mode=OneWay}" Width="*"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+
+                                <!-- 5. Processes & Network Callouts -->
+                                <Grid x:Name="CiProcNetPanel" Visibility="Collapsed">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="*"/>
+                                        <RowDefinition Height="6"/>
+                                        <RowDefinition Height="*"/>
+                                    </Grid.RowDefinitions>
+                                    <DataGrid x:Name="CiProcessesGrid" Grid.Row="0" SelectionMode="Single">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="PID" Binding="{Binding Pid, Mode=OneWay}" Width="68"/>
+                                            <DataGridTextColumn Header="PARENT" Binding="{Binding ParentPid, Mode=OneWay}" Width="72"/>
+                                            <DataGridTextColumn Header="PROCESS" Binding="{Binding ProcessName, Mode=OneWay}" Width="165"/>
+                                            <DataGridTextColumn Header="STATUS" Binding="{Binding StatusDisplay, Mode=OneWay}" Width="105"/>
+                                            <DataGridTextColumn Header="EXECUTABLE / COMMAND LINE" Binding="{Binding CommandDisplay, Mode=OneWay}" Width="*"/>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                    <GridSplitter Grid.Row="1" Height="6" HorizontalAlignment="Stretch" Background="Transparent"
+                                                  ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" Cursor="SizeNS"/>
+                                    <DataGrid x:Name="CiNetworkGrid" Grid.Row="2" SelectionMode="Single">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="TIME" Binding="{Binding TimeDisplay, Mode=OneWay}" Width="85"/>
+                                            <DataGridTextColumn Header="PROCESS" Binding="{Binding ProcessDisplay, Mode=OneWay}" Width="170"/>
+                                            <DataGridTextColumn Header="PROTO" Binding="{Binding Protocol, Mode=OneWay}" Width="65"/>
+                                            <DataGridTextColumn Header="REMOTE ENDPOINT" Binding="{Binding RemoteEndpoint, Mode=OneWay}" Width="175"/>
+                                            <DataGridTextColumn Header="HOSTNAME / DOMAIN" Binding="{Binding HostnameOrDomain, Mode=OneWay}" Width="*"/>
+                                            <DataGridTextColumn Header="SANDBOX" Binding="{Binding SandboxDisplay, Mode=OneWay}" Width="110"/>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </Grid>
+                            </Grid>
+                        </Grid>
+                    </Grid>
                 </Border>
             </Grid>
         </Grid>
@@ -3155,14 +3513,11 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
-                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
             <!-- Top Status & Registration Banner -->
-            <Border Grid.Row="0" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="14,10" Margin="0,0,0,10">
+            <Border Grid.Row="0" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="14,10" Margin="0,0,0,8">
                 <DockPanel LastChildFill="True">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button x:Name="AiAdInvestigatorBtn" Content="🤖 AI Ad Investigator..." Click="OnOpenAiAdInvestigatorClick" Margin="0,0,8,0" Padding="12,5" Foreground="{StaticResource Magenta}" FontWeight="SemiBold" ToolTip="Configure Local Ollama / Cloud Gemini ad reasoning engines, inspect AI-captured DOM bundles, and manage generated CSS/network countermeasures."/>
@@ -3180,14 +3535,38 @@
                                 <TextBlock x:Name="BrowserHostStatusText" Text="🟢 Host Registered in Chrome, Edge &amp; Firefox" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource Cyan}"/>
                             </Border>
                         </StackPanel>
-                        <TextBlock Text="Enforces browser-level declarative URL patterns, YouTube Shorts suppression, and video stream blocking with zero network latency."
+                        <TextBlock Text="Enforces browser-level declarative URL patterns, isolated START/MIDDLE/END YouTube ad engines, Creator blocking, and live diagnostic session recording."
                                    FontSize="11" Foreground="{StaticResource Muted}" Margin="0,3,0,0"/>
                     </StackPanel>
                 </DockPanel>
             </Border>
 
+            <!-- Sub-Tabs inside Browser Guard -->
+            <Border Grid.Row="1" Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10,6" Margin="0,0,0,10">
+                <DockPanel LastChildFill="False">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <RadioButton x:Name="BrowserGuardSubTabRules" Content="🛡️ Rules &amp; Shields" GroupName="browserGuardSub" IsChecked="True"
+                                     Margin="0,0,18,0" FontWeight="Bold" Foreground="{StaticResource Cyan}" Checked="OnBrowserGuardSubTabChanged"
+                                     ToolTip="Manage YouTube Ad Shield, Creator (@Handle) block rules, Shorts blocking, and Zuignap element rules."/>
+                        <RadioButton x:Name="BrowserGuardSubTabSessions" Content="📼 Recorded Sessions (0)" GroupName="browserGuardSub"
+                                     Margin="0,0,16,0" FontWeight="Bold" Foreground="{StaticResource Amber}" Checked="OnBrowserGuardSubTabChanged"
+                                     ToolTip="Inspect diagnostic flight recordings captured from Firefox/Chrome, review START/MIDDLE/END phase timelines, and evaluate them with Spectra AI or copy for Antigravity."/>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <!-- Sub-Panel 0: Guard Rules & Shields -->
+            <Grid x:Name="BrowserGuardRulesSubPanel" Grid.Row="2" Visibility="Visible">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
             <!-- Quick Shields Toggles -->
-            <Border Grid.Row="1" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="12,8" Margin="0,0,0,10">
+            <Border Grid.Row="0" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="12,8" Margin="0,0,0,10">
                 <WrapPanel VerticalAlignment="Center">
                     <CheckBox x:Name="GuardBlockShortsCheck" Content="🚫 Block YouTube Shorts"
                               Margin="0,0,18,0" VerticalAlignment="Center" Checked="OnGuardToggleChanged" Unchecked="OnGuardToggleChanged"
@@ -3211,13 +3590,16 @@
                               Margin="0,0,18,0" VerticalAlignment="Center" Checked="OnGuardToggleChanged" Unchecked="OnGuardToggleChanged"
                               ToolTip="Replaces blocked video players with sleek cybernetic overlay and 'Allow Once' button"/>
                     <CheckBox x:Name="GuardAutoApprovePickerCheck" Content="🎯 Auto-Approve Zuignap Element Blocks"
+                              Margin="0,0,18,0" VerticalAlignment="Center" Checked="OnGuardToggleChanged" Unchecked="OnGuardToggleChanged"
+                              ToolTip="When checked, elements picked using the Zuignap suction picker are automatically approved and saved as permanent blocking rules without prompting for manual confirmation"/>
+                    <CheckBox x:Name="GuardAutoSkipBlockedCheck" Content="⏭️ Smart Autoplay Skip Over Blocked Videos/Creators"
                               VerticalAlignment="Center" Checked="OnGuardToggleChanged" Unchecked="OnGuardToggleChanged"
-                              ToolTip="When checked, elements picked in Firefox using the Zuignap suction picker are automatically approved and saved as permanent blocking rules without prompting for manual confirmation"/>
+                              ToolTip="When a YouTube video finishes and Autoplay or a Playlist lands on a blocked video or blocked @Creator, automatically skip ahead to the next unblocked video so continuous playback never stops"/>
                 </WrapPanel>
             </Border>
 
             <!-- Pending Element Picker Confirmation Queue -->
-            <StackPanel Grid.Row="2">
+            <StackPanel Grid.Row="1">
                 <!-- AI Ad Investigator Live Diagnostic Summary Banner -->
                 <Border x:Name="GuardAiSummaryBanner" Visibility="Collapsed"
                         Background="#121E2A" BorderBrush="{StaticResource Cyan}" BorderThickness="1.5"
@@ -3290,17 +3672,32 @@
             </StackPanel>
 
             <!-- Custom Rule Adder & Search/Sort/Dedupe Bar -->
-            <StackPanel Grid.Row="3" Margin="0,0,0,8">
+            <StackPanel Grid.Row="2" Margin="0,0,0,8">
                 <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10,8" Margin="0,0,0,6">
                     <DockPanel LastChildFill="True">
                         <Button DockPanel.Dock="Right" Content="+ Add Block Rule" Click="OnAddBrowserGuardRule" Padding="14,4" Foreground="{StaticResource Magenta}" Margin="8,0,0,0"
                                 ToolTip="Creates a new declarative browser rule with your specified pattern and resource type, activating it immediately"/>
-                        <ComboBox x:Name="GuardResourceTypeCombo" DockPanel.Dock="Right" Width="130" Margin="8,0,0,0" VerticalContentAlignment="Center"
-                                  ToolTip="Select what type of browser network request to intercept (e.g. main page, script, image, media stream, or all types)"/>
+                        <ComboBox x:Name="GuardResourceTypeCombo" DockPanel.Dock="Right" Width="170" Margin="8,0,0,0" VerticalContentAlignment="Center"
+                                  ToolTip="Select what type of browser target to block (All Types, YouTube Creator (@Handle), Media/Video, Sub-frame, Script, or XHR)"/>
                         <TextBox x:Name="GuardTitleBox" DockPanel.Dock="Right" Width="180" Margin="8,0,0,0" VerticalContentAlignment="Center"
-                                 ToolTip="Enter a descriptive label or title for this custom rule (e.g. 'Block Floating Sponsor Banner')"/>
-                        <TextBox x:Name="GuardPatternBox" VerticalContentAlignment="Center"
-                                 ToolTip="Enter a URL match pattern using wildcards (e.g. *://*.youtube.com/shorts/* or *://*.example.com/*)"/>
+                                 ToolTip="Optional custom title (e.g. 'Block Creator @AsmonTV' or 'Block Floating Sponsor Banner')"/>
+                        <Grid>
+                            <TextBox x:Name="GuardPatternBox" VerticalContentAlignment="Center"
+                                     ToolTip="Enter a YouTube Creator handle (e.g. @AsmonTV or youtube.com/@AsmonTV) to block an entire creator, or any URL wildcard pattern (e.g. *://*.example.com/*)"/>
+                            <TextBlock Text="URL pattern or YouTube Creator @Handle (e.g. @AsmonTV or *://*.example.com/*)..."
+                                       IsHitTestVisible="False" Foreground="{StaticResource Muted}" Margin="9,0,0,0" VerticalAlignment="Center">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Text, ElementName=GuardPatternBox}" Value="">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Grid>
                     </DockPanel>
                 </Border>
                 <DockPanel LastChildFill="True">
@@ -3339,7 +3736,7 @@
             </StackPanel>
 
             <!-- Browser Guard Rules DataGrid -->
-            <DataGrid x:Name="BrowserGuardGrid" Grid.Row="4" SelectionMode="Single" SelectionChanged="OnBrowserGuardSelectionChanged">
+            <DataGrid x:Name="BrowserGuardGrid" Grid.Row="3" SelectionMode="Single" SelectionChanged="OnBrowserGuardSelectionChanged">
                 <DataGrid.Columns>
                     <DataGridTemplateColumn Header="ACTIVE" Width="65">
                         <DataGridTemplateColumn.CellTemplate>
@@ -3367,7 +3764,7 @@
             </DataGrid>
 
             <!-- Rule Inspector / Details Panel -->
-            <Border x:Name="GuardInspectorPanel" Grid.Row="5" Visibility="Collapsed"
+            <Border x:Name="GuardInspectorPanel" Grid.Row="4" Visibility="Collapsed"
                     Background="{StaticResource Panel}" BorderBrush="{StaticResource Cyan}" BorderThickness="1"
                     CornerRadius="4" Padding="12,10" Margin="0,10,0,0">
                 <Grid>
@@ -3444,6 +3841,97 @@
                     </Grid>
                 </Grid>
             </Border>
+            </Grid>
+
+            <!-- Sub-Panel 1: Recorded Diagnostic Sessions Lab -->
+            <Grid x:Name="BrowserGuardSessionsSubPanel" Grid.Row="2" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="210"/>
+                    <RowDefinition Height="8"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <!-- Session Lab Action Bar -->
+                <Border Grid.Row="0" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="12,8" Margin="0,0,0,8">
+                    <DockPanel LastChildFill="True">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="AnalyzeBrowserSessionAiBtn" Content="🤖 Analyze with Spectra AI" Click="OnAnalyzeBrowserSessionWithAiClick"
+                                    Padding="12,5" Margin="0,0,8,0" Foreground="{StaticResource Magenta}" FontWeight="Bold"
+                                    ToolTip="Send the selected recorded session(s) directly to the Spectra AI tab for neural &amp; telemetry root-cause diagnosis"/>
+                            <Button x:Name="CopyBrowserSessionReportBtn" Content="📋 Copy Report (for Antigravity)" Click="OnCopyBrowserSessionReportClick"
+                                    Padding="12,5" Margin="0,0,8,0" Foreground="{StaticResource Cyan}" FontWeight="SemiBold"
+                                    ToolTip="Copies a compact Markdown timeline report of the selected session(s) to your clipboard so you can paste it directly into chat"/>
+                            <Button Content="📂 Open Folder" Click="OnOpenBrowserSessionsFolderClick" Padding="10,5" Margin="0,0,8,0"
+                                    ToolTip="Open the stored browser-sessions folder in Windows Explorer"/>
+                            <Button Content="🔄 Refresh" Click="OnRefreshBrowserSessionsClick" Padding="10,5" Margin="0,0,8,0"
+                                    ToolTip="Reload recorded diagnostic sessions from disk"/>
+                            <Button Content="🗑️ Delete" Click="OnDeleteBrowserSessionClick" Padding="10,5" Foreground="{StaticResource Amber}"
+                                    ToolTip="Delete the selected recorded session log from disk"/>
+                        </StackPanel>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="📼 DIAGNOSTIC FLIGHT RECORDER SESSIONS" FontWeight="Bold" FontSize="12" Foreground="{StaticResource Amber}" FontFamily="Bahnschrift"/>
+                            <TextBlock Text="Click '🔴 RECORD DIAGNOSTIC SESSION' in the Firefox Spectra Guard toolbar, watch YouTube normally (use 🚩 Mark Issue anytime), then click Stop to review sessions here. Hold Ctrl to select multiple sessions for Spectra AI."
+                                       FontSize="11" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,2,12,0"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+
+                <!-- Saved Sessions DataGrid -->
+                <DataGrid x:Name="BrowserSessionsGrid" Grid.Row="1" AutoGenerateColumns="False" IsReadOnly="True"
+                          SelectionMode="Extended" SelectionChanged="OnBrowserSessionSelectionChanged">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="RECORDED AT" Binding="{Binding StartedLocalDisplay}" Width="155" Foreground="{StaticResource Cyan}"/>
+                        <DataGridTextColumn Header="DURATION" Binding="{Binding DurationDisplay}" Width="85" FontFamily="Consolas"/>
+                        <DataGridTextColumn Header="EXT VER" Binding="{Binding ExtensionVersion}" Width="75"/>
+                        <DataGridTextColumn Header="VIDEOS" Binding="{Binding VideosCount}" Width="70"/>
+                        <DataGridTextColumn Header="ADS SEEN" Binding="{Binding AdsDetected}" Width="80" Foreground="{StaticResource Cyan}"/>
+                        <DataGridTextColumn Header="BOOKMARKS 🚩" Binding="{Binding UserBookmarks}" Width="105" Foreground="{StaticResource Amber}"/>
+                        <DataGridTextColumn Header="HEALTH / ANOMALIES" Binding="{Binding HealthStatusDisplay}" Width="145" Foreground="{StaticResource Magenta}"/>
+                        <DataGridTextColumn Header="EVENTS" Binding="{Binding EventCount}" Width="75"/>
+                        <DataGridTextColumn Header="SESSION ID" Binding="{Binding SessionId}" Width="*" FontFamily="Consolas" Foreground="{StaticResource Muted}"/>
+                    </DataGrid.Columns>
+                </DataGrid>
+
+                <GridSplitter Grid.Row="2" Height="8" HorizontalAlignment="Stretch" Background="Transparent"
+                              ResizeDirection="Rows" ResizeBehavior="PreviousAndNext"/>
+
+                <!-- Event Timeline Viewer -->
+                <Border Grid.Row="3" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10,8">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <DockPanel Grid.Row="0" Margin="0,0,0,6" LastChildFill="True">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="Filter:" VerticalAlignment="Center" Foreground="{StaticResource Muted}" FontSize="11" Margin="0,0,6,0"/>
+                                <ComboBox x:Name="BrowserSessionPhaseFilterCombo" Width="210" SelectedIndex="0" SelectionChanged="OnBrowserSessionPhaseFilterChanged"
+                                          ToolTip="Filter the selected session timeline by START, MIDDLE, END phase or only Bookmarks &amp; Anomalies">
+                                    <ComboBoxItem Content="All Events" Tag="ALL"/>
+                                    <ComboBoxItem Content="🚩 Bookmarks &amp; Anomalies Only" Tag="FLAGGED"/>
+                                    <ComboBoxItem Content="START Phase Only (0:00 - 0:03)" Tag="START"/>
+                                    <ComboBoxItem Content="MIDDLE Phase Only (Mid-Roll)" Tag="MIDDLE"/>
+                                    <ComboBoxItem Content="END Phase Only (100% / Autoplay)" Tag="END"/>
+                                    <ComboBoxItem Content="Ads &amp; Actions Only" Tag="ADS"/>
+                                </ComboBox>
+                            </StackPanel>
+                            <TextBlock x:Name="BrowserSessionTimelineHeaderText" Text="⏱️ SESSION TIMELINE — Select a recorded session above to inspect phase transitions, ad signals &amp; actions"
+                                       FontWeight="Bold" FontSize="11" Foreground="{StaticResource Cyan}" VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <DataGrid x:Name="BrowserSessionEventsGrid" Grid.Row="1" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="TIME" Binding="{Binding ElapsedDisplay}" Width="80" FontFamily="Consolas" Foreground="{StaticResource Muted}"/>
+                                <DataGridTextColumn Header="PHASE" Binding="{Binding Phase}" Width="80" FontWeight="Bold" Foreground="{StaticResource Cyan}"/>
+                                <DataGridTextColumn Header="VIDEO ID" Binding="{Binding VideoId}" Width="115" FontFamily="Consolas"/>
+                                <DataGridTextColumn Header="EVENT TYPE" Binding="{Binding EventType}" Width="175" Foreground="{StaticResource Amber}"/>
+                                <DataGridTextColumn Header="ACTION" Binding="{Binding Action}" Width="220" FontFamily="Consolas" Foreground="{StaticResource Magenta}"/>
+                                <DataGridTextColumn Header="DETAILS" Binding="{Binding DetailsCompact}" Width="*" FontFamily="Consolas"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+                </Border>
+            </Grid>
         </Grid>
 
         <!-- Spectra AI Threat Intelligence & Investigation view -->
@@ -3493,9 +3981,16 @@
                                 Click="OnAiLaunchSpectraGravityClick" Visibility="Collapsed"
                                 ToolTip="Launch bundled SpectraGravity AI Core Hub (Native llama.dll with CUDA GPU &amp; automatic CPU fallback)."/>
                         <TextBlock Text="GGUF Model:" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="{StaticResource Muted}"/>
-                        <ComboBox x:Name="AiModelCombo" Width="195" Height="24" FontFamily="Consolas" FontSize="11" Margin="0,0,8,0" VerticalAlignment="Center"
-                                  IsEditable="True" SelectionChanged="OnAiModelComboSelectionChanged"
-                                  ToolTip="Select a local GGUF model from %LOCALAPPDATA%\SpectraGravity\Models to load in SpectraGravity AI Core."/>
+                        <ComboBox x:Name="AiModelCombo" Width="215" Height="24" FontFamily="Consolas" FontSize="11" Margin="0,0,8,0" VerticalAlignment="Center"
+                                  IsEditable="False" SelectionChanged="OnAiModelComboSelectionChanged"
+                                  ToolTip="{Binding SelectedItem, RelativeSource={RelativeSource Self}}"/>
+                        <TextBlock Text="Memory:" VerticalAlignment="Center" Margin="2,0,4,0" Foreground="{StaticResource Muted}"/>
+                        <ComboBox x:Name="AiComputeDeviceCombo" Width="115" Height="24" FontFamily="Consolas" FontSize="11" Margin="0,0,6,0" VerticalAlignment="Center"
+                                  SelectionChanged="OnAiComputeDeviceSelectionChanged"
+                                  ToolTip="Choose memory target: Auto (NVIDIA GPU VRAM if available, otherwise CPU Normal RAM automatically), or force CPU / Normal RAM Only (0 VRAM — ideal for non-RTX laptops)."/>
+                        <Button x:Name="AiLoadUnloadModelButton" Content="⚡ Load" Padding="7,2" Margin="0,0,8,0" FontSize="11" FontWeight="SemiBold"
+                                Foreground="{StaticResource Cyan}" Click="OnAiLoadUnloadModelClick"
+                                ToolTip="Load the selected GGUF model into GPU VRAM / CPU RAM now, or unload it to free memory immediately."/>
                         <TextBlock Text="Sleep:" VerticalAlignment="Center" Margin="2,0,4,0" Foreground="{StaticResource Muted}"/>
                         <ComboBox x:Name="AiSleepCombo" Width="95" Height="24" FontFamily="Consolas" FontSize="11" Margin="0,0,8,0" VerticalAlignment="Center"
                                   SelectionChanged="OnAiSleepComboSelectionChanged"
@@ -3632,7 +4127,7 @@
                                         <DataTemplate>
                                             <Border HorizontalAlignment="{Binding BubbleAlignment}" Background="{Binding BubbleBackground}"
                                                     BorderBrush="{Binding BubbleBorder}" BorderThickness="1" CornerRadius="6"
-                                                    Padding="10,8" Margin="0,3,0,4" MaxWidth="380">
+                                                    Padding="10,8" Margin="0,3,0,4" MaxWidth="445">
                                                 <StackPanel>
                                                     <DockPanel Margin="0,0,0,4">
                                                         <TextBlock Text="{Binding TimestampDisplay}" DockPanel.Dock="Right" FontSize="9" Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
@@ -3642,6 +4137,9 @@
                                                              Foreground="{StaticResource Text}" Background="Transparent"
                                                              BorderThickness="0" IsReadOnly="True" FontSize="11.5"
                                                              FontFamily="Segoe UI"/>
+                                                    <TextBlock Text="{Binding EngineBadgeText}" Visibility="{Binding EngineBadgeVisibility}"
+                                                               FontSize="9.5" FontFamily="Consolas" Foreground="{StaticResource Muted}"
+                                                               TextWrapping="Wrap" Margin="0,6,0,0"/>
                                                 </StackPanel>
                                             </Border>
                                         </DataTemplate>
@@ -3653,11 +4151,14 @@
                         <!-- Quick Prompt Suggestion Chips -->
                         <StackPanel Grid.Row="2" Margin="0,0,0,6">
                             <WrapPanel>
-                                <TextBlock Text="Quick questions:" FontSize="10" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,6,2"/>
-                                <Button Content="🛡️ Is this safe?" Click="OnQuickPromptIsSafe" FontSize="10" Padding="6,2" Margin="0,0,4,2"/>
-                                <Button Content="🌐 Why network access?" Click="OnQuickPromptNetwork" FontSize="10" Padding="6,2" Margin="0,0,4,2"/>
-                                <Button Content="🚫 Safe to block?" Click="OnQuickPromptBlock" FontSize="10" Padding="6,2" Margin="0,0,4,2"/>
-                                <Button Content="🔍 Explain publisher" Click="OnQuickPromptSigner" FontSize="10" Padding="6,2" Margin="0,0,0,2"/>
+                                <TextBlock Text="Quick:" FontSize="10" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,5,2"/>
+                                <Button Content="📖 About program" Click="OnQuickPromptAboutProgram" FontSize="10" Padding="6,2" Margin="0,0,4,2" ToolTip="Explain what this program is, what it does, and its PE vendor details"/>
+                                <Button Content="🛡️ Is this safe?" Click="OnQuickPromptIsSafe" FontSize="10" Padding="6,2" Margin="0,0,4,2" ToolTip="Assess whether this target is safe to run and allow"/>
+                                <Button Content="🔌 Connections" Click="OnQuickPromptConnections" FontSize="10" Padding="6,2" Margin="0,0,4,2" ToolTip="Inspect live active sockets, ports, and remote endpoints for this program"/>
+                                <Button Content="🚀 Startup" Click="OnQuickPromptStartup" FontSize="10" Padding="6,2" Margin="0,0,4,2" ToolTip="Check whether this program auto-starts with Windows"/>
+                                <Button Content="🌐 Why network?" Click="OnQuickPromptNetwork" FontSize="10" Padding="6,2" Margin="0,0,4,2" ToolTip="Explain why this executable accesses the network"/>
+                                <Button Content="🚫 Safe to block?" Click="OnQuickPromptBlock" FontSize="10" Padding="6,2" Margin="0,0,4,2" ToolTip="Check what happens if you block or quarantine this target"/>
+                                <Button Content="🔍 Publisher" Click="OnQuickPromptSigner" FontSize="10" Padding="6,2" Margin="0,0,0,2" ToolTip="Inspect Authenticode digital signature and publisher trust"/>
                             </WrapPanel>
                             <TextBlock x:Name="AiChatTypingIndicator" Text="● Spectra AI is thinking..." Foreground="{StaticResource Amber}" FontSize="11" FontWeight="SemiBold" Visibility="Collapsed" Margin="4,2,0,0"/>
                         </StackPanel>
@@ -3667,10 +4168,14 @@
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <TextBox x:Name="AiChatInputBox" Grid.Column="0" Height="30" VerticalContentAlignment="Center"
-                                     KeyDown="OnAiChatInputKeyDown" ToolTip="Type your question for Spectra AI and press Enter" Margin="0,0,6,0"/>
-                            <Button x:Name="AiChatSendButton" Grid.Column="1" Content="Send" Width="60" Height="30"
+                                     KeyDown="OnAiChatInputKeyDown" ToolTip="Type any question for Spectra AI and press Enter" Margin="0,0,6,0"/>
+                            <Button x:Name="AiChatStopButton" Grid.Column="1" Content="⏹ Stop" Width="62" Height="30" Margin="0,0,6,0"
+                                    Visibility="Collapsed" Foreground="{StaticResource Magenta}" BorderBrush="{StaticResource Magenta}"
+                                    FontWeight="SemiBold" Click="OnAiChatStopClick" ToolTip="Stop AI token generation immediately"/>
+                            <Button x:Name="AiChatSendButton" Grid.Column="2" Content="Send" Width="62" Height="30"
                                     Background="{StaticResource Cyan}" Foreground="#0D1117" FontWeight="SemiBold"
                                     Click="OnAiChatSendClick"/>
                         </Grid>

@@ -59,7 +59,15 @@
       <div class="panel" data-label="STORAGE">
         <div class="panel-header">
           <span class="panel-title">LOCAL NEURAL CORES</span>
-          <span class="panel-badge">CONTENT/LLM</span>
+          <span class="panel-badge" id="computeBadge">AUTO (GPU/CPU)</span>
+        </div>
+        <div style="padding: 8px 14px 4px; border-bottom: 1px solid rgba(0,229,255,0.12); display:flex; align-items:center; justify-content:space-between; gap:8px;">
+          <span class="field-label" style="margin:0; font-size:10px;">MEMORY TARGET:</span>
+          <select id="computeModeSelect" onchange="onComputeModeChanged(this.value)" style="background:#0a101d; color:#00e5ff; border:1px solid rgba(0,229,255,0.35); border-radius:4px; padding:3px 8px; font-size:11px; font-family:inherit;">
+            <option value="Auto">Auto (GPU VRAM &rarr; CPU RAM)</option>
+            <option value="Cpu">CPU / Normal RAM Only (0 VRAM)</option>
+            <option value="Gpu">GPU VRAM (CUDA)</option>
+          </select>
         </div>
         <div class="panel-body">
           <div class="local-models-list" id="localModelsList">

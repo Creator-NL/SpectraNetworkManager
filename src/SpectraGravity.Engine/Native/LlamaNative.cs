@@ -57,6 +57,26 @@ public static unsafe class LlamaNative
                 {
                     SetDllDirectoryW(dir);
 
+                    // 0. Pre-load bundled MSVC C++ & OpenMP redistributables first so ggml-cpu.dll / llama.dll
+                    //    load cleanly on fresh laptops that do not have Visual C++ OpenMP Redistributable installed.
+                    var vcRuntimeDlls = new[]
+                    {
+                        "vcruntime140.dll",
+                        "vcruntime140_1.dll",
+                        "msvcp140.dll",
+                        "msvcp140_1.dll",
+                        "msvcp140_2.dll",
+                        "vcomp140.dll"
+                    };
+                    foreach (var rtDll in vcRuntimeDlls)
+                    {
+                        var rtPath = Path.Combine(dir, rtDll);
+                        if (File.Exists(rtPath))
+                        {
+                            NativeLibrary.TryLoad(rtPath, out _);
+                        }
+                    }
+
                     // 1. Pre-load core ggml dependencies in strict order
                     bool baseLoaded = false;
                     bool cpuLoaded = false;
@@ -374,6 +394,9 @@ public static unsafe class LlamaNative
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     internal static extern uint llama_n_ctx(IntPtr ctx);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern uint llama_n_batch(IntPtr ctx);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     internal static extern IntPtr llama_get_memory(IntPtr ctx);

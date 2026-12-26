@@ -590,4 +590,118 @@ public class TvMobileAndBrowserGuardTests
             if (File.Exists(tempConfig)) File.Delete(tempConfig);
         }
     }
+
+    [Fact]
+    public void BrowserGuardManager_ExtractsNormalizesAndMergesYouTubeCreatorRules()
+    {
+        string tempConfig = Path.Combine(Path.GetTempPath(), $"bg-yt-creator-{Guid.NewGuid():N}.json");
+        try
+        {
+            Assert.True(BrowserGuardManager.TryExtractYouTubeCreator("https://www.youtube.com/@AsmonTV", out string label1, out string prefix1, out bool isChan1));
+            Assert.Equal("@AsmonTV", label1);
+            Assert.Equal("@AsmonTV", prefix1);
+            Assert.False(isChan1);
+
+            Assert.True(BrowserGuardManager.TryExtractYouTubeCreator("@AsmonTV", out string label2, out string prefix2, out bool isChan2));
+            Assert.Equal("@AsmonTV", label2);
+            Assert.Equal("@AsmonTV", prefix2);
+            Assert.False(isChan2);
+
+            Assert.True(BrowserGuardManager.TryExtractYouTubeCreator("https://www.youtube.com/channel/UC1234567890abcdef/videos", out string chanLabel, out string chanPrefix, out bool isChan3));
+            Assert.Equal("UC1234567890abcdef", chanLabel);
+            Assert.Equal("channel/UC1234567890abcdef", chanPrefix);
+            Assert.True(isChan3);
+
+            // Video watch URLs must NOT be misclassified as creator rules
+            Assert.False(BrowserGuardManager.TryExtractYouTubeCreator("https://www.youtube.com/watch?v=FqcEyssjtvI", out _, out _, out _));
+
+            Assert.Equal("*://*.youtube.com/@AsmonTV*", BrowserGuardManager.NormalizePattern("https://www.youtube.com/@AsmonTV/videos"));
+            Assert.Equal("*://*.youtube.com/@AsmonTV*", BrowserGuardManager.NormalizePattern("@AsmonTV"));
+
+            var mgr = new BrowserGuardManager(tempConfig);
+            mgr.Config.AutoApproveElementPickerBlocks = true;
+
+            bool ok = mgr.HandleElementPickerRequest(
+                url: "https://www.youtube.com/@AsmonTV",
+                title: "AsmonTV",
+                domain: "www.youtube.com",
+                out string ruleId,
+                creatorHandle: "@asmontv",
+                creatorChannelId: null,
+                creatorName: "AsmonTV");
+
+            Assert.True(ok);
+            var rule = Assert.Single(mgr.Config.CustomRules, r => r.Id == ruleId);
+            Assert.Equal("*://*.youtube.com/@AsmonTV*", rule.Pattern);
+            Assert.Equal("creator", rule.ResourceType);
+            Assert.Equal("@asmontv", rule.CreatorHandle);
+            Assert.Equal("AsmonTV", rule.CreatorName);
+            Assert.Equal(string.Empty, rule.Domain); // Must never block entire youtube.com
+            Assert.Contains("Creator", rule.Title, StringComparison.OrdinalIgnoreCase);
+
+            // Manual desktop "+ Add Block Rule" with bare @Handle deduplicates cleanly with Picker rule
+            mgr.AddRule("", "@AsmonTV", "");
+            Assert.Single(mgr.Config.CustomRules, r => r.Pattern.Equals("*://*.youtube.com/@AsmonTV*", StringComparison.OrdinalIgnoreCase));
+
+            string dnrJson = mgr.ExportMv3DynamicRulesJson();
+            Assert.Contains("||youtube.com/@AsmonTV*", dnrJson, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (File.Exists(tempConfig)) File.Delete(tempConfig);
+        }
+    }
+
+    [Fact]
+    public void BrowserGuardSessionStore_SavesLoadsFormatsAndDeletesDiagnosticSessions()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"bg-sessions-{Guid.NewGuid():N}");
+        try
+        {
+            var store = new BrowserGuardSessionStore(tempDir);
+            var session = new BrowserGuardDiagnosticSession
+            {
+                SessionId = "20261224080000-test01",
+                ExtensionVersion = "2.6.5",
+                BrowserUserAgent = "Mozilla/5.0 Firefox/162.0",
+                StartedAtUtc = "2026-12-24T08:00:00Z",
+                EndedAtUtc = "2026-12-24T08:01:30Z",
+                DurationSeconds = 90,
+                Events = new List<BrowserGuardSessionEvent>
+                {
+                    new() { ElapsedMs = 100, VideoId = "vidAlpha001", Phase = "START", EventType = "AD_DETECTED", Action = "preroll_ad_started" },
+                    new() { ElapsedMs = 1900, VideoId = "vidAlpha001", Phase = "START", EventType = "ANOMALY_AUTO_DETECTED", Action = "ad_stuck_over_1500ms" },
+                    new() { ElapsedMs = 5000, VideoId = "vidAlpha001", Phase = "MIDDLE", EventType = "USER_BOOKMARK", Action = "Marked issue here" }
+                }
+            };
+
+            var saved = store.SaveSession(session);
+            Assert.True(File.Exists(saved.FilePath));
+            Assert.Equal(3, saved.EventCount);
+            Assert.Equal(1, saved.AdsDetected);
+            Assert.Equal(1, saved.AnomaliesDetected);
+            Assert.Equal(1, saved.UserBookmarks);
+            Assert.Single(saved.VideosWatched, "vidAlpha001");
+
+            var loaded = store.LoadAllSessions();
+            var item = Assert.Single(loaded);
+            Assert.Equal("20261224080000-test01", item.SessionId);
+            Assert.Contains("anomaly", item.HealthStatusDisplay, StringComparison.OrdinalIgnoreCase);
+
+            string md = BrowserGuardSessionStore.FormatCompactMarkdownReport(item);
+            Assert.Contains("Highlighted Bookmarks & Auto-Detected Anomalies", md, StringComparison.Ordinal);
+            Assert.Contains("ad_stuck_over_1500ms", md, StringComparison.Ordinal);
+            Assert.Contains("Marked issue here", md, StringComparison.Ordinal);
+
+            string aiPrompt = BrowserGuardSessionStore.BuildSpectraAiPrompt(loaded);
+            Assert.Contains("04-phase-start-handler.js", aiPrompt, StringComparison.Ordinal);
+
+            Assert.True(store.DeleteSession(item.FileName));
+            Assert.Empty(store.LoadAllSessions());
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
 }

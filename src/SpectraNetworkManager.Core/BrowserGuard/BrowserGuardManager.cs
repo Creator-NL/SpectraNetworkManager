@@ -258,6 +258,16 @@ public sealed class BrowserGuardManager
         System.Text.RegularExpressions.RegexOptions.Compiled,
         TimeSpan.FromSeconds(1));
 
+    private static readonly Regex YouTubeCreatorUrlRegex = new(
+        @"(?:youtube\.com|youtu\.be)\/(?<kind>@|channel\/|c\/|user\/)(?<id>[A-Za-z0-9._%\-]+)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase,
+        TimeSpan.FromSeconds(1));
+
+    private static readonly Regex BareCreatorHandleRegex = new(
+        @"^@(?<id>[A-Za-z0-9._\-]{2,60})$",
+        RegexOptions.Compiled,
+        TimeSpan.FromSeconds(1));
+
     public static bool TryExtractYouTubeVideoId(string input, out string videoId)
     {
         videoId = "";
@@ -271,6 +281,70 @@ public sealed class BrowserGuardManager
         return false;
     }
 
+    /// <summary>
+    /// Detects a YouTube Creator handle (@Handle), Channel ID (/channel/UC...), or legacy channel slug (/c/..., /user/...).
+    /// Returns normalized creatorLabel (e.g. "@AsmonTV" or "UC...") and canonical pathPrefix (e.g. "@AsmonTV" or "channel/UC...").
+    /// </summary>
+    public static bool TryExtractYouTubeCreator(
+        string? input,
+        out string creatorLabel,
+        out string canonicalPathPrefix,
+        out bool isChannelId)
+    {
+        creatorLabel = "";
+        canonicalPathPrefix = "";
+        isChannelId = false;
+
+        if (string.IsNullOrWhiteSpace(input)) return false;
+        string trimmed = input.Trim().TrimEnd('*').TrimEnd('/');
+        if (TryExtractYouTubeVideoId(trimmed, out _)) return false;
+
+        var bare = BareCreatorHandleRegex.Match(trimmed);
+        if (bare.Success)
+        {
+            string handleId = bare.Groups["id"].Value;
+            creatorLabel = "@" + handleId;
+            canonicalPathPrefix = "@" + handleId;
+            return true;
+        }
+
+        var urlMatch = YouTubeCreatorUrlRegex.Match(trimmed);
+        if (urlMatch.Success)
+        {
+            string kind = urlMatch.Groups["kind"].Value;
+            string rawId = Uri.UnescapeDataString(urlMatch.Groups["id"].Value).TrimEnd('*');
+            if (string.IsNullOrWhiteSpace(rawId)) return false;
+
+            if (kind == "@")
+            {
+                creatorLabel = "@" + rawId;
+                canonicalPathPrefix = "@" + rawId;
+                return true;
+            }
+            if (kind.Equals("channel/", StringComparison.OrdinalIgnoreCase))
+            {
+                creatorLabel = rawId;
+                canonicalPathPrefix = "channel/" + rawId;
+                isChannelId = true;
+                return true;
+            }
+            if (kind.Equals("c/", StringComparison.OrdinalIgnoreCase))
+            {
+                creatorLabel = "@" + rawId;
+                canonicalPathPrefix = "c/" + rawId;
+                return true;
+            }
+            if (kind.Equals("user/", StringComparison.OrdinalIgnoreCase))
+            {
+                creatorLabel = "@" + rawId;
+                canonicalPathPrefix = "user/" + rawId;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static string NormalizePattern(string pattern)
     {
         if (string.IsNullOrWhiteSpace(pattern)) return "";
@@ -278,6 +352,10 @@ public sealed class BrowserGuardManager
         if (TryExtractYouTubeVideoId(p, out string videoId))
         {
             return $"*://*.youtube.com/watch*v={videoId}*";
+        }
+        if (TryExtractYouTubeCreator(p, out _, out string creatorPathPrefix, out _))
+        {
+            return $"*://*.youtube.com/{creatorPathPrefix}*";
         }
         if (!p.Contains("://", StringComparison.Ordinal) && !p.StartsWith('*') && !p.StartsWith("||", StringComparison.Ordinal))
         {
@@ -327,15 +405,40 @@ public sealed class BrowserGuardManager
             string cleanPattern = NormalizePattern(pattern);
             string finalTitle = title?.Trim() ?? "";
 
+            string creatorHandle = "";
+            string creatorChannelId = "";
+            string creatorName = "";
+            string resolvedResourceType = string.IsNullOrWhiteSpace(resourceType) ? "all" : resourceType.Trim();
+
             if (TryExtractYouTubeVideoId(pattern, out string videoId))
             {
                 if (string.IsNullOrWhiteSpace(finalTitle) || finalTitle.Equals(pattern, StringComparison.OrdinalIgnoreCase))
                 {
                     finalTitle = $"Block YouTube Video: {videoId}";
                 }
-                if (string.IsNullOrWhiteSpace(description) || description.Contains(pattern))
+                if (string.IsNullOrWhiteSpace(description) || description.Contains(pattern, StringComparison.OrdinalIgnoreCase))
                 {
                     description = $"Blocks playback and navigation for YouTube video ID {videoId}.";
+                }
+            }
+            else if (TryExtractYouTubeCreator(pattern, out string creatorLabel, out _, out bool isChanId))
+            {
+                if (isChanId)
+                    creatorChannelId = creatorLabel;
+                else
+                    creatorHandle = creatorLabel.ToLowerInvariant();
+
+                creatorName = creatorLabel.TrimStart('@');
+                if (resolvedResourceType.Equals("all", StringComparison.OrdinalIgnoreCase))
+                    resolvedResourceType = "creator";
+
+                if (string.IsNullOrWhiteSpace(finalTitle) || finalTitle.Equals(pattern, StringComparison.OrdinalIgnoreCase))
+                {
+                    finalTitle = $"👤 Block YouTube Creator: {creatorLabel}";
+                }
+                if (string.IsNullOrWhiteSpace(description) || description.Contains(pattern, StringComparison.OrdinalIgnoreCase))
+                {
+                    description = $"Blocks all videos, Shorts, search results, watch playback, and channel pages from YouTube creator {creatorLabel}.";
                 }
             }
             else if (string.IsNullOrWhiteSpace(finalTitle))
@@ -350,7 +453,10 @@ public sealed class BrowserGuardManager
                 Pattern = cleanPattern,
                 Description = string.IsNullOrWhiteSpace(description) ? $"Custom rule for {cleanPattern}" : description.Trim(),
                 Action = action,
-                ResourceType = string.IsNullOrWhiteSpace(resourceType) ? "all" : resourceType.Trim(),
+                ResourceType = resolvedResourceType,
+                CreatorHandle = creatorHandle,
+                CreatorChannelId = creatorChannelId,
+                CreatorName = creatorName,
                 Source = "User",
                 CreatedAtIso = nowIso,
                 Enabled = true,
@@ -429,20 +535,85 @@ public sealed class BrowserGuardManager
         }
     }
 
-    public bool HandleElementPickerRequest(string url, string title, string domain, out string ruleId)
+    public bool HandleElementPickerRequest(
+        string url,
+        string title,
+        string domain,
+        out string ruleId,
+        string? creatorHandle = null,
+        string? creatorChannelId = null,
+        string? creatorName = null)
     {
         lock (_lock)
         {
             ruleId = "";
-            if (string.IsNullOrWhiteSpace(url)) return false;
+            string effectiveInput = !string.IsNullOrWhiteSpace(url)
+                ? url
+                : (!string.IsNullOrWhiteSpace(creatorHandle) ? creatorHandle : (creatorChannelId != null ? $"https://www.youtube.com/channel/{creatorChannelId}" : ""));
+            if (string.IsNullOrWhiteSpace(effectiveInput)) return false;
 
-            string pattern = NormalizePattern(url);
+            string pattern = NormalizePattern(effectiveInput);
             string finalTitle = SanitizePickerTitle(title);
             string desc;
+            string resolvedCreatorHandle = creatorHandle?.Trim() ?? "";
+            string resolvedChannelId = creatorChannelId?.Trim() ?? "";
+            string resolvedCreatorName = creatorName?.Trim() ?? "";
+            string resolvedResourceType = "all";
 
-            if (TryExtractYouTubeVideoId(url, out string videoId))
+            if (!string.IsNullOrWhiteSpace(resolvedCreatorHandle) && !resolvedCreatorHandle.StartsWith('@'))
             {
-                if (string.IsNullOrWhiteSpace(finalTitle) || finalTitle.Equals(url, StringComparison.OrdinalIgnoreCase))
+                resolvedCreatorHandle = "@" + resolvedCreatorHandle;
+            }
+
+            bool isCreatorPick = !string.IsNullOrWhiteSpace(resolvedCreatorHandle)
+                              || !string.IsNullOrWhiteSpace(resolvedChannelId)
+                              || TryExtractYouTubeCreator(effectiveInput, out _, out _, out _);
+
+            if (isCreatorPick)
+            {
+                bool urlAlreadyIsCreator = TryExtractYouTubeCreator(effectiveInput, out string parsedLabel, out string parsedPrefix, out bool parsedIsChanId);
+                if (urlAlreadyIsCreator)
+                {
+                    if (parsedIsChanId && string.IsNullOrWhiteSpace(resolvedChannelId))
+                        resolvedChannelId = parsedLabel;
+                    else if (!parsedIsChanId && string.IsNullOrWhiteSpace(resolvedCreatorHandle))
+                        resolvedCreatorHandle = parsedLabel;
+
+                    pattern = $"*://*.youtube.com/{parsedPrefix}*";
+                }
+                else if (!string.IsNullOrWhiteSpace(resolvedCreatorHandle))
+                {
+                    pattern = NormalizePattern($"https://www.youtube.com/{resolvedCreatorHandle}");
+                }
+                else if (!string.IsNullOrWhiteSpace(resolvedChannelId))
+                {
+                    pattern = NormalizePattern($"https://www.youtube.com/channel/{resolvedChannelId}");
+                }
+
+                if (!string.IsNullOrWhiteSpace(resolvedCreatorHandle))
+                {
+                    resolvedCreatorHandle = resolvedCreatorHandle.ToLowerInvariant();
+                }
+
+                string displayLabel = !string.IsNullOrWhiteSpace(resolvedCreatorName)
+                    ? (!string.IsNullOrWhiteSpace(resolvedCreatorHandle) && !resolvedCreatorName.Contains('@', StringComparison.Ordinal)
+                        ? $"{resolvedCreatorName} ({resolvedCreatorHandle})"
+                        : resolvedCreatorName)
+                    : (!string.IsNullOrWhiteSpace(resolvedCreatorHandle) ? resolvedCreatorHandle : resolvedChannelId);
+
+                if (string.IsNullOrWhiteSpace(finalTitle) ||
+                    finalTitle.Equals(effectiveInput, StringComparison.OrdinalIgnoreCase) ||
+                    !finalTitle.Contains("Creator", StringComparison.OrdinalIgnoreCase))
+                {
+                    finalTitle = $"👤 Block YouTube Creator: {displayLabel}";
+                }
+
+                resolvedResourceType = "creator";
+                desc = $"Selected via Browser Guard Creator Picker on {DateTime.Now:g}. Hides and blocks all videos, Shorts, feeds, and channel pages from {displayLabel}.";
+            }
+            else if (TryExtractYouTubeVideoId(effectiveInput, out string videoId))
+            {
+                if (string.IsNullOrWhiteSpace(finalTitle) || finalTitle.Equals(effectiveInput, StringComparison.OrdinalIgnoreCase))
                 {
                     finalTitle = $"Block YouTube Video: {videoId}";
                 }
@@ -463,13 +634,16 @@ public sealed class BrowserGuardManager
                     Id = "picker-" + Guid.NewGuid().ToString("N")[..8],
                     Title = finalTitle,
                     Pattern = pattern,
-                    // Never store Domain on a URL/video pattern rule: rule.domain means whole-site block in the extension.
+                    // Never store Domain on a URL/video/creator pattern rule: rule.domain means whole-site block in the extension.
                     Domain = string.IsNullOrWhiteSpace(pattern) ? NormalizeDomain(domain) : "",
+                    CreatorHandle = resolvedCreatorHandle,
+                    CreatorChannelId = resolvedChannelId,
+                    CreatorName = resolvedCreatorName,
                     Description = desc,
                     Source = "Picker",
                     CreatedAtIso = nowIso,
                     Action = GuardAction.Block,
-                    ResourceType = "all",
+                    ResourceType = resolvedResourceType,
                     Enabled = true,
                     IsBuiltIn = false
                 };
@@ -479,6 +653,12 @@ public sealed class BrowserGuardManager
                 if (existing != null)
                 {
                     existing.Enabled = true;
+                    if (!string.IsNullOrWhiteSpace(resolvedCreatorHandle) && string.IsNullOrWhiteSpace(existing.CreatorHandle))
+                        existing.CreatorHandle = resolvedCreatorHandle;
+                    if (!string.IsNullOrWhiteSpace(resolvedChannelId) && string.IsNullOrWhiteSpace(existing.CreatorChannelId))
+                        existing.CreatorChannelId = resolvedChannelId;
+                    if (!string.IsNullOrWhiteSpace(resolvedCreatorName) && string.IsNullOrWhiteSpace(existing.CreatorName))
+                        existing.CreatorName = resolvedCreatorName;
                     if (IsGenericRuleTitle(existing.Title) && !IsGenericRuleTitle(candidate.Title))
                         existing.Title = candidate.Title;
                     if (string.IsNullOrWhiteSpace(existing.CreatedAtIso))
@@ -498,10 +678,13 @@ public sealed class BrowserGuardManager
                 var pending = new ElementPickerBlockRequest
                 {
                     Id = "req-" + Guid.NewGuid().ToString("N")[..8],
-                    Url = url,
+                    Url = effectiveInput,
                     Pattern = pattern,
                     Title = finalTitle,
                     Domain = domain,
+                    CreatorHandle = resolvedCreatorHandle,
+                    CreatorChannelId = resolvedChannelId,
+                    CreatorName = resolvedCreatorName,
                     Description = desc,
                     Timestamp = DateTime.UtcNow
                 };
@@ -552,17 +735,33 @@ public sealed class BrowserGuardManager
     {
         string stampIso = (req.Timestamp == default ? DateTime.UtcNow : req.Timestamp.ToUniversalTime()).ToString("O");
         string pattern = NormalizePattern(req.Pattern);
+        bool isCreator = !string.IsNullOrWhiteSpace(req.CreatorHandle)
+                      || !string.IsNullOrWhiteSpace(req.CreatorChannelId)
+                      || TryExtractYouTubeCreator(pattern, out _, out _, out _);
+
+        string cHandle = req.CreatorHandle;
+        string cChanId = req.CreatorChannelId;
+        if (isCreator && string.IsNullOrWhiteSpace(cHandle) && string.IsNullOrWhiteSpace(cChanId) &&
+            TryExtractYouTubeCreator(pattern, out string parsedLabel, out _, out bool parsedIsChan))
+        {
+            if (parsedIsChan) cChanId = parsedLabel;
+            else cHandle = parsedLabel.ToLowerInvariant();
+        }
+
         var candidate = new BrowserGuardRule
         {
             Id = "picker-" + Guid.NewGuid().ToString("N")[..8],
             Title = SanitizePickerTitle(req.Title),
             Pattern = pattern,
             Domain = string.IsNullOrWhiteSpace(pattern) ? NormalizeDomain(req.Domain) : "",
+            CreatorHandle = cHandle,
+            CreatorChannelId = cChanId,
+            CreatorName = req.CreatorName,
             Description = req.Description,
             Source = "Picker",
             CreatedAtIso = stampIso,
             Action = GuardAction.Block,
-            ResourceType = "all",
+            ResourceType = isCreator ? "creator" : "all",
             Enabled = true,
             IsBuiltIn = false
         };
@@ -626,6 +825,7 @@ public sealed class BrowserGuardManager
         string normCss = (rule.CssSelector ?? "").Trim();
         string normDomain = string.IsNullOrWhiteSpace(rule.Pattern) ? NormalizeDomain(rule.Domain) : "";
         string resType = string.IsNullOrWhiteSpace(rule.ResourceType) ? "all" : rule.ResourceType.Trim().ToLowerInvariant();
+        if (resType == "creator") resType = "all";
         return $"{rule.Action}|{resType}|{normPattern}|{normDomain}|{normCss}";
     }
 

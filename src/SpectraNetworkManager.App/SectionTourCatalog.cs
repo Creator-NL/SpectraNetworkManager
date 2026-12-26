@@ -27,12 +27,12 @@ public static class SectionTourCatalog
         new(
             Key: "Programs",
             SidebarLabel: "📦 Programs",
-            Title: "APPLICATIONS, TRUST MATRIX & STARTUP",
-            Subtitle: "Per-executable firewall status, publisher verification, and grouped Startup manager",
-            Overview: "Groups every observed executable by disk path, shows whether its Authenticode digital signature is Valid, Unsigned, or Tampered, displays its current rule, and includes the Startup & Persistence sub-tab inside Programs.",
-            KeyControls: "• Sub-Tabs: Switch between '📦 Active' programs and '🚀 Startup' auto-start persistence right at the top of Programs.\n• Quick Buttons: Allow, Block (inbound/outbound/both), Trust Publisher, Quarantine, or AI Investigate.\n• Badge 'NEW': Appears for newly seen executables until you decide or clear rules.",
-            RecommendedWorkflow: "1. Review Unsigned or Unverified apps first.\n2. Use 'Trust Publisher' only for well-known signed vendors you trust across updates.\n3. Switch to the Startup sub-tab inside Programs to audit what launches on Windows boot.",
-            SafetyNote: "Essential Windows binaries in ProtectedPrograms cannot accidentally be locked out via the GUI."),
+            Title: "APPLICATIONS, STARTUP & CONTROLLED INSTALL",
+            Subtitle: "Per-executable firewall status, Startup manager, and monitored Controlled Install & Leftover Sweeper",
+            Overview: "Groups every observed executable by disk path, shows whether its Authenticode digital signature is Valid, Unsigned, or Tampered, displays its current rule, and includes both the Startup & Persistence sub-tab and the Controlled Install sub-tab.",
+            KeyControls: "• Sub-Tabs: Switch between '📦 Active' programs, '🚀 Startup' auto-start persistence, and '🧪 Controlled Install' right at the top of Programs.\n• Controlled Install: Run any .exe or .msi setup in a monitored session (with optional Offline Sandbox, Auto-Disable Startup, and System Restore Point) to record every file, Registry key, Windows Service, kernel driver (.sys), child process, and network callout.\n• Controlled Uninstall & Sweep Leftovers: Runs the official uninstaller and previews remaining files, folders, shortcuts, and Registry keys for safe cleanup.",
+            RecommendedWorkflow: "1. Review Unsigned or Unverified apps first.\n2. When installing new third-party software, open '🧪 Controlled Install' so its entire disk, Registry, service, and driver footprint is logged for future AI audit or zero-leftover uninstall.\n3. Switch to the Startup sub-tab inside Programs to audit what launches on Windows boot.",
+            SafetyNote: "Essential Windows binaries and system folders are protected by ProtectedPrograms and ControlledInstallSafetyGuard."),
 
         new(
             Key: "Startup",
@@ -87,21 +87,21 @@ public static class SectionTourCatalog
         new(
             Key: "BrowserGuard",
             SidebarLabel: "🧩 Browser Guard",
-            Title: "BROWSER GUARD & MANIFEST V3 BRIDGE",
-            Subtitle: "Native URL blocking, video/Shorts filtering, and browser extension companion",
-            Overview: "Connects SpectraNetworkManager with the Spectra Browser Guard Chrome/Firefox extension to block malicious/tracking URLs and distracting feeds inside your browser.",
-            KeyControls: "• Extension Bridge Controls: Check bridge connection state, toggle YouTube Shorts / video rules, and manage blocked domains/URL patterns.\n• Native Host Integration: Uses SpectraNetworkManager.BrowserHost.",
-            RecommendedWorkflow: "1. Check extension status here if you installed Browser Guard in Chrome/Edge/Firefox.\n2. Add custom domain/URL rules and test live blocking.",
+            Title: "BROWSER GUARD, ZUIGNAP & CREATOR SHIELD",
+            Subtitle: "Native URL blocking, YouTube Video & Creator (@Handle) blocking, Shorts filtering, and MV3 extension",
+            Overview: "Connects SpectraNetworkManager with the Spectra Browser Guard Chrome/Edge/Firefox extension to block tracking URLs, ads, YouTube Shorts, individual videos, and entire YouTube Creators / Channels across feeds, search, watch pages, and Shorts.",
+            KeyControls: "• Zuignap Element & Creator Picker: Click a video thumbnail/title to block a single video, or click a creator name (@Handle) — or switch Zuignap to '👤 Creator Mode' — to block that entire YouTube channel everywhere.\n• Desktop Creator Rule Entry: Type '@CreatorHandle' (e.g. @AsmonTV) directly in Browser Guard to block a YouTube creator in 1 click.\n• Native Host Integration: Uses SpectraNetworkManager.BrowserHost.",
+            RecommendedWorkflow: "1. Check extension status here if you installed Browser Guard in Chrome/Edge/Firefox.\n2. Use Zuignap or add '@Handle' rules to clean up unwanted videos and creators permanently.",
             SafetyNote: "Operates locally via native messaging without third-party cloud relays."),
 
         new(
             Key: "Ai",
             SidebarLabel: "✨ Spectra AI",
             Title: "SPECTRA AI FORENSIC INVESTIGATOR",
-            Subtitle: "Local SpectraGravity CUDA/GGUF & Gemini deep binary security analysis",
-            Overview: "Collects cryptographic Authenticode evidence, SHA-256 hashes, parent lineage, open sockets, startup persistence, and virtual memory context into a prompt-injection-hardened forensic report.",
-            KeyControls: "• Target Process Picker / Browse .exe: Investigate any live PID or file on disk.\n• Model & Idle Sleep Selector: Pick your GGUF model (e.g. 14B) and VRAM Sleep timer so GPU memory unloads cleanly when idle.\n• Two-Step / Persona Controls: Customize tone and analysis depth.",
-            RecommendedWorkflow: "1. Ensure SpectraGravity is running (or select Gemini API fallback in AI settings) for full semantic analysis.\n2. Even offline, Spectra AI runs Deterministic Gatekeeper analysis cleanly.",
+            Subtitle: "Local SpectraGravity GGUF on GPU VRAM (CUDA) or Normal System RAM (CPU) + deep binary analysis",
+            Overview: "Collects cryptographic Authenticode evidence, SHA-256 hashes, parent lineage, open sockets, startup persistence, and virtual memory context into a prompt-injection-hardened forensic report — running locally on NVIDIA RTX GPU VRAM or automatically on Normal System RAM (CPU) on laptops without discrete GPUs.",
+            KeyControls: "• Target Process Picker / Browse .exe: Investigate any live PID, file on disk, or Controlled Install footprint.\n• Compute Target (Auto / CPU RAM / GPU VRAM): Runs GGUF models cleanly in normal RAM on non-RTX laptops or full CUDA VRAM on RTX desktops.\n• Model & Idle Sleep Selector: Pick your GGUF model and Dynamic Sleep timer so memory unloads cleanly when idle.",
+            RecommendedWorkflow: "1. Leave Compute on 'Auto (GPU -> CPU)' so RTX desktops use CUDA VRAM and non-RTX laptops load automatically into System RAM.\n2. Even with 0 models loaded, Spectra AI runs Deterministic Gatekeeper analysis cleanly.",
             SafetyNote: "Forensic evidence is wrapped in untrusted telemetry delimiters and validated against hard C# cryptographic rules—malicious process names or command lines cannot trick the AI into returning 'Safe'."),
 
         new(

@@ -36,6 +36,11 @@ internal static class SingleInstanceManager
     public static event Action? AiAdInvestigationReceived;
 
     /// <summary>
+    /// Event fired when the Browser Guard extension saves a new recorded diagnostic session.
+    /// </summary>
+    public static event Action? BrowserSessionSaved;
+
+    /// <summary>
     /// Initializes single-instance enforcement.
     /// Returns true if this process is the primary (first) instance;
     /// returns false if an instance is already running (and signals that instance to activate).
@@ -114,6 +119,14 @@ internal static class SingleInstanceManager
             var running = Process.GetProcessesByName(current.ProcessName)
                 .Any(p => p.Id != current.Id && p.SessionId == current.SessionId);
             isFirstInstance = !running;
+        }
+
+        if (!isFirstInstance)
+        {
+            if (TryReplaceOutdatedRunningInstance())
+            {
+                isFirstInstance = true;
+            }
         }
 
         if (!isFirstInstance)
@@ -205,6 +218,16 @@ internal static class SingleInstanceManager
                         RotatingFileLogger.LogError("Error in single instance activation handler", ex);
                     }
                 }
+                else if (string.Equals(command, "UPGRADE_SHUTDOWN", StringComparison.OrdinalIgnoreCase))
+                {
+                    RotatingFileLogger.LogInfo("SingleInstanceManager: Received UPGRADE_SHUTDOWN from newer SpectraNetworkManager binary. Exiting old tray instance cleanly...");
+                    PrepareForRestart();
+                    Application.Current?.Dispatcher.InvokeAsync(() =>
+                    {
+                        try { Application.Current.Shutdown(0); } catch { Environment.Exit(0); }
+                    });
+                    break;
+                }
                 else if (string.Equals(command, "BROWSER_GUARD_CHANGED", StringComparison.OrdinalIgnoreCase))
                 {
                     try
@@ -227,6 +250,17 @@ internal static class SingleInstanceManager
                         RotatingFileLogger.LogError("Error in single instance AiAdInvestigationReceived handler", ex);
                     }
                 }
+                else if (string.Equals(command, "BROWSER_SESSION_SAVED", StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        BrowserSessionSaved?.Invoke();
+                    }
+                    catch (Exception ex)
+                    {
+                        RotatingFileLogger.LogError("Error in single instance BrowserSessionSaved handler", ex);
+                    }
+                }
             }
             catch (OperationCanceledException)
             {
@@ -239,6 +273,116 @@ internal static class SingleInstanceManager
                 await Task.Delay(500, ct);
             }
         }
+    }
+
+    private static Version GetCurrentBinaryVersion()
+    {
+        try
+        {
+            string? selfPath = Environment.ProcessPath;
+            if (!string.IsNullOrWhiteSpace(selfPath) && File.Exists(selfPath))
+            {
+                var fvi = FileVersionInfo.GetVersionInfo(selfPath);
+                if (TryParseCleanVersion(fvi.ProductVersion, out var pv)) return pv;
+                if (TryParseCleanVersion(fvi.FileVersion, out var fv)) return fv;
+            }
+        }
+        catch { }
+
+        return typeof(SingleInstanceManager).Assembly.GetName().Version ?? new Version(0, 0, 0, 0);
+    }
+
+    private static bool TryParseCleanVersion(string? raw, out Version version)
+    {
+        version = new Version(0, 0, 0, 0);
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        string clean = raw.Split('+', '-', ' ')[0].Trim();
+        return Version.TryParse(clean, out version!);
+    }
+
+    /// <summary>
+    /// If an older version of SpectraNetworkManager is still running in the system tray (e.g. v2.6.0 while launching v2.6.5),
+    /// gracefully shuts down the outdated GUI instance and acquires the single-instance mutex so the user always sees the new version.
+    /// </summary>
+    private static bool TryReplaceOutdatedRunningInstance()
+    {
+        try
+        {
+            Version myVersion = GetCurrentBinaryVersion();
+            using var current = Process.GetCurrentProcess();
+            var others = Process.GetProcessesByName(current.ProcessName)
+                .Where(p => p.Id != current.Id && p.SessionId == current.SessionId)
+                .ToList();
+
+            bool replacedAny = false;
+            foreach (var other in others)
+            {
+                try
+                {
+                    string? otherPath = other.MainModule?.FileName;
+                    if (string.IsNullOrWhiteSpace(otherPath) || !File.Exists(otherPath))
+                        continue;
+
+                    var otherFvi = FileVersionInfo.GetVersionInfo(otherPath);
+                    if (!TryParseCleanVersion(otherFvi.ProductVersion, out var otherVersion) &&
+                        !TryParseCleanVersion(otherFvi.FileVersion, out otherVersion))
+                    {
+                        continue;
+                    }
+
+                    if (myVersion > otherVersion)
+                    {
+                        RotatingFileLogger.LogInfo($"SingleInstanceManager: Newer version v{myVersion} replacing older running tray instance PID {other.Id} (v{otherVersion})...");
+                        try
+                        {
+                            using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
+                            client.Connect(600);
+                            using var writer = new StreamWriter(client, Encoding.UTF8) { AutoFlush = true };
+                            writer.WriteLine("UPGRADE_SHUTDOWN");
+                        }
+                        catch { }
+
+                        if (!other.WaitForExit(1500))
+                        {
+                            try { other.Kill(); } catch { }
+                            other.WaitForExit(2500);
+                        }
+                        replacedAny = true;
+                    }
+                }
+                catch
+                {
+                    // If older instance is elevated and current is standard, fall back to normal activation
+                }
+                finally
+                {
+                    other.Dispose();
+                }
+            }
+
+            if (!replacedAny || _mutex == null)
+                return false;
+
+            try
+            {
+                if (_mutex.WaitOne(3500, false))
+                {
+                    _mutexOwned = true;
+                    return true;
+                }
+            }
+            catch (AbandonedMutexException)
+            {
+                _mutexOwned = true;
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            RotatingFileLogger.LogWarn($"SingleInstanceManager: Upgrade handoff check failed: {ex.Message}");
+        }
+
+        return false;
     }
 
     /// <summary>

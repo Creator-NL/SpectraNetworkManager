@@ -11,6 +11,7 @@ public partial class TwoStepSentinelSetupWindow : Window
     public string SelectedGatekeeperModel { get; private set; } = "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf";
     public string SelectedSpecialistModel { get; private set; } = "Qwen2.5-14B-Instruct-Q6_K.gguf";
     public int SelectedSleepTimeoutMinutes { get; private set; } = 5;
+    public string SelectedComputeDevice { get; private set; } = "Auto";
 
     public TwoStepSentinelSetupWindow(AppSettings settings, IReadOnlyList<string>? discoveredModels)
     {
@@ -104,6 +105,27 @@ public partial class TwoStepSentinelSetupWindow : Window
             }
         }
         SleepTimeoutCombo.SelectedItem = selectedSleepItem ?? SleepTimeoutCombo.Items[2];
+
+        // Populate Compute / Memory Target ComboBox
+        ComputeDeviceCombo.Items.Clear();
+        var computeOptions = new (string Label, string Mode)[]
+        {
+            ("Auto (NVIDIA CUDA GPU → CPU Normal RAM Fallback)", "Auto"),
+            ("CPU / Normal System RAM Only (0 VRAM — Laptops / Non-RTX)", "Cpu"),
+            ("GPU VRAM (NVIDIA CUDA)", "Gpu")
+        };
+        ComboBoxItem? selectedComputeItem = null;
+        string currentMode = string.IsNullOrWhiteSpace(settings.AiComputeDevice) ? "Auto" : settings.AiComputeDevice;
+        foreach (var opt in computeOptions)
+        {
+            var item = new ComboBoxItem { Content = opt.Label, Tag = opt.Mode };
+            ComputeDeviceCombo.Items.Add(item);
+            if (string.Equals(opt.Mode, currentMode, StringComparison.OrdinalIgnoreCase))
+            {
+                selectedComputeItem = item;
+            }
+        }
+        ComputeDeviceCombo.SelectedItem = selectedComputeItem ?? ComputeDeviceCombo.Items[0];
     }
 
     private void OnSaveClick(object sender, RoutedEventArgs e)
@@ -124,9 +146,16 @@ public partial class TwoStepSentinelSetupWindow : Window
             minutes = tagMinutes;
         }
 
+        string computeMode = "Auto";
+        if (ComputeDeviceCombo.SelectedItem is ComboBoxItem cItem && cItem.Tag is string tagMode)
+        {
+            computeMode = tagMode;
+        }
+
         SelectedGatekeeperModel = gatekeeper;
         SelectedSpecialistModel = specialist;
         SelectedSleepTimeoutMinutes = minutes;
+        SelectedComputeDevice = computeMode;
         Confirmed = true;
 
         DialogResult = true;

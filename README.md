@@ -1,6 +1,6 @@
-# SpectraNetworkManager v2.6.0
+# SpectraNetworkManager v2.6.5
 
-[![Release](https://img.shields.io/badge/Release-v2.6.0-00E676?style=flat-square&logo=github)](https://github.com/Creator-NL/SpectraNetworkManager/releases)
+[![Release](https://img.shields.io/badge/Release-v2.6.5-00E676?style=flat-square&logo=github)](https://github.com/Creator-NL/SpectraNetworkManager/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-00D4FF?style=flat-square&logo=windows)](https://github.com/Creator-NL/SpectraNetworkManager)
 [![Framework](https://img.shields.io/badge/.NET-8.0%20(Self--Contained)-7928CA?style=flat-square&logo=dotnet)](https://dotnet.microsoft.com/)
 [![License](https://img.shields.io/badge/License-MIT-F5A623?style=flat-square)](LICENSE)
@@ -27,9 +27,15 @@ You can test SpectraNetworkManager directly in your browser without installing a
 
 ---
 
-## 🚀 What's New in Version 2.6.0
+## 🚀 What's New in Version 2.6.5
 
-Version 2.6.0 brings together the complete Spectra security ecosystem into a streamlined, high-clarity 10-tab desktop suite:
+Version 2.6.5 expands the complete Spectra security ecosystem with **non-RTX CPU/Normal RAM AI model loading**, a full **Controlled Install & Clean Rollback Manager**, **Mozilla-Signed Browser Guard v2.6.5** with isolated **`START` / `MIDDLE` / `END`** YouTube phase engines & **Diagnostic Session Flight Recorder**, and **YouTube Creator (`@Handle`) blocking**:
+
+* **🦊 Mozilla-Signed Spectra Browser Guard `v2.6.5` (Isolated Phase Engine + Flight Recorder)**: Re-architected into 9 clean, JSDoc-documented modular scripts (`01..09`) with strictly isolated **`START`** (Pre-Roll + `<1ms` `.ad-showing` MutationObserver + `NaN`-duration mute lock + double-ad pod silence), **`MIDDLE`** (Mid-Roll + speed preservation), and **`END`** (Post-Roll + Up-Next Autoplay + Smart Autoplay Skip) phase handlers — paired with a built-in **🔴 Diagnostic Session Flight Recorder** (floating YouTube corner pill, **🚩 Mark Issue** live telemetry bookmarks, and **`📼 Recorded Sessions`** AI analyzer inside SpectraNetworkManager) and a bundled, cryptographically Mozilla-signed Firefox `.xpi` for 1-click installation.
+* **💻 Universal Non-RTX Laptop CPU / Normal RAM AI Engine**: Rebuilt dynamic-backend `ggml.dll` with bundled VC++ & OpenMP runtime DLLs so local `.gguf` models load cleanly into normal System RAM on laptops without NVIDIA RTX GPUs or CUDA 13, while preserving full CUDA GPU acceleration on RTX desktops — with explicit **`Auto` / `CPU Normal RAM (0 VRAM)` / `GPU VRAM (CUDA)`** controls across Spectra AI, 2-Step Sentinel, and SpectraGravity.
+* **🧪 Controlled Install & Clean Rollback Manager (`Programs` → `Controlled Install`)**: Launch or attach to any `.exe` / `.msi` installer in a monitored session to record every created/modified file (with SHA-256 & Authenticode signer), Registry change, Windows Service, Ring-0 `.sys` kernel driver, auto-start hook, shortcut, child process tree, and live network callout — featuring optional **Offline Install Sandbox**, **Auto-Disable New Startup**, **System Restore Point**, **✨ Audit Install with Spectra AI**, **HTML/JSON report export**, and **🧹 Controlled Uninstall & Leftover Sweeper**.
+* **👤 Browser Guard YouTube Creator Blocking (`@Handle` & `/channel/UC...`)**: Fixed Zuignap creator link picking inside video cards, added a dedicated **`👤 Block YouTube Creator`** button & live HUD **`🎬 Video` | `👤 Creator`** mode toggle, desktop `@Handle` rule entry, and full Creator enforcement across YouTube Home/Search/Sidebar feeds, Shorts, `/watch?v=...` owner checks, and direct channel URLs.
+* **💬 Ask Spectra AI & Minimal Mode Fixes**: Fixed interactive **`Ask Spectra AI`** conversation routing, prevented premature SpectraGravity sidecar shutdown during chat queries, and ensured manually toggling Minimal Mode off stays off reliably.
 
 * **🤖 Bundled SpectraGravity AI Core (Native C++/CUDA)**: Integrated local `.gguf` inference engine (`127.0.0.1:8080/api/spectra/*` via `llama.dll` + `ggml-cuda.dll`) with GBNF JSON grammar enforcement, **Dynamic VRAM Standby / Auto-Wake** (`0 MB` idle GPU footprint), live model switching, and **2-Step Sentinel Architecture** (fast 1B Gatekeeper screening + automatic 14B Specialist escalation).
 * **🧠 Autonomous AI Sentinel & Memory Shield + Learned Knowledge Inspector**: Real-time ETW process launch monitoring, startup diff watching, and **CommitManager private RWX memory X-Ray** with 6 safety modes (`Off`, `View Only`, `Learn Mode`, `Ask Mode`, `Assisted Guardian`, `100% Autonomous`), a **100% Transparent Live AI Thinking Console**, and a local SQLite **Learned Knowledge & Review Inspector** (software-only, 0% user tracking) with Trust, Flag, Mark Reviewed, Reset, and Delete controls.
@@ -60,9 +66,10 @@ Version 2.6.0 brings together the complete Spectra security ecosystem into a str
 - **Port Scanner**: Multithreaded LAN subnet discovery identifying active IPs, MAC vendors, hostnames, open TCP/UDP ports, Smart TVs, consoles, and IoT devices.
 - **Packets**: Zero-driver packet capture with HTTP, TLS SNI, DNS, QUIC, SMB2/3, SQL, VoIP RTP, ARP, and ICMP dissectors, **Follow TCP Stream**, **File Carving**, **TLS Decryption Hub**, **TCP RTT & Ladder Graphs**, and Wireshark `.pcapng` export.
 
-### 2. 📦 Programs (`Active` • `Startup`)
+### 2. 📦 Programs (`Active` • `Startup` • `Controlled Install`)
 - **Active**: Complete catalog of every program seen on your network, publisher verification badges (`✔ Publisher`, `(Windows)`, `✘ untrusted`, `not signed`), lifetime bytes sent/received, and **NEW** program indicators.
 - **Startup**: Full persistence audit across Registry (`HKLM`/`HKCU`/`WOW6432Node` Run/RunOnce), Startup folders, Task Scheduler, Store/MSIX `StartupTask` contracts, and 3rd-Party Auto-Start Services — synced 1:1 with Windows Task Manager `StartupApproved` with live red/green firewall status and 1-click 5-Stage Quarantine.
+- **Controlled Install**: Monitored software installation & rollback manager logging every file, Registry key, Windows Service, kernel driver, startup entry, child process, and network connection — with pre-install guardrails, Spectra AI footprint audit, HTML/JSON reports, and 1-click leftover cleanup.
 
 ### 3. 📊 SysMon (System Monitor & SpectraCommitManager)
 - Real-time CPU, RAM, and per-process GPU VRAM tree telemetry with adjustable polling intervals, Windows memory tweak guides, and 1-click launch into bundled **SpectraCommitManager** for private commit X-Ray and leak diagnostics.
@@ -70,10 +77,10 @@ Version 2.6.0 brings together the complete Spectra security ecosystem into a str
 ### 4. 📺 TV & Mobile (LAN Protection Hub)
 - Network-wide protection for smartphones, tablets, Smart TVs (Samsung, LG webOS, Android TV), and IoT devices via QR-code mobile companion pairing, a 3-in-1 Smart Proxy / L3 Gateway Router / DHCP Server, per-device **Curfew Schedules**, and independent `tv-mobile-rules.json` policies.
 
-### 5. 🛡️ Browser Guard (Manifest V3 Extension + AI Ad Investigator)
-- Native companion extension for **Google Chrome**, **Microsoft Edge**, **Brave**, **Vivaldi**, **Opera**, and **Mozilla Firefox** synced via `SpectraNetworkManager.BrowserHost.exe`.
-- Zero-latency Manifest V3 `declarativeNetRequest` blocking for YouTube ads, trackers, and optional YouTube Shorts suppression.
-- **Zuignap Element Picker** (single-video and element blocking), **🤖 Investigate Element with Spectra AI** (cosmetic CSS + 3rd-party tracker neutralization + anti-adblock scroll-lock repair), **Date Added** filtering, and 1-click duplicate cleanup.
+### 5. 🛡️ Browser Guard (Mozilla-Signed `v2.6.5` Manifest V3 Extension + AI Ad Investigator)
+- Official Mozilla-signed Firefox `.xpi` (`v2.6.5`, bundled for 1-click offline install) plus Chromium/Edge/Brave/Vivaldi/Opera Manifest V3 support synced via `SpectraNetworkManager.BrowserHost.exe`.
+- Modular isolated **`START` / `MIDDLE` / `END`** YouTube phase engines with `<1ms` Pre-Roll `.ad-showing` interception, `0ms` mute lock, double-ad pod silence, Smart Autoplay Skip over blocked content, and optional YouTube Shorts suppression.
+- **Zuignap Element & `@Creator` Picker** (`🎬 Video` | `👤 Creator`), **🔴 Diagnostic Session Flight Recorder** + **`📼 Recorded Sessions`** inspector, **🤖 Investigate Element with Spectra AI** (cosmetic CSS + 3rd-party tracker neutralization + anti-adblock scroll-lock repair), **Date Added** filtering, and 1-click duplicate cleanup.
 
 ### 6. 🧠 Spectra AI (Threat Intelligence & Chat Assistant)
 - Evidence-based process and binary forensics (Authenticode signatures, SHA-256 hashing, VirusTotal lookup, listening/outbound telemetry, and historical Sentinel context) producing a **0–100 Risk Score** (`🟢 SAFE`, `🔵 LOW RISK`, `🟡 SUSPICIOUS`, `🔴 MALICIOUS`).
@@ -121,9 +128,9 @@ SpectraNetworkManager is built with zero-lockout safety principles:
 
 ### Installation Methods
 1. **Production Installer**:
-   Download and run `SpectraNetworkManager-v2.6.0-Setup.exe`. Follow the guided wizard (includes an optional **Clean Install** reset option while preserving settings by default on normal upgrades).
+   Download and run `SpectraNetworkManager-v2.6.5-Setup.exe`. Follow the guided wizard (includes an optional **Clean Install** reset option while preserving settings by default on normal upgrades).
 2. **Portable Package**:
-   Download `SpectraNetworkManager-v2.6.0-Portable.zip`, extract to any folder, and run `SpectraNetworkManager.exe` as Administrator.
+   Download `SpectraNetworkManager-v2.6.5-Portable.zip`, extract to any folder, and run `SpectraNetworkManager.exe` as Administrator.
 
 ### Automated Package Build
 To compile and package the installer, portable ZIP, and `SHA256SUMS.txt` locally:
@@ -131,8 +138,8 @@ To compile and package the installer, portable ZIP, and `SHA256SUMS.txt` locally
 powershell -NoProfile -ExecutionPolicy Bypass -File build-package.ps1
 ```
 Output artifacts are written directly to `installer\output\`:
-- `SpectraNetworkManager-v2.6.0-Setup.exe`
-- `SpectraNetworkManager-v2.6.0-Portable.zip`
+- `SpectraNetworkManager-v2.6.5-Setup.exe`
+- `SpectraNetworkManager-v2.6.5-Portable.zip`
 - `SHA256SUMS.txt`
 
 ---

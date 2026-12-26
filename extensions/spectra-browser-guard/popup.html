@@ -1,4 +1,15 @@
 <!DOCTYPE html>
+<!--
+  ============================================================================
+  FILE: popup.html
+  ============================================================================
+  Spectra Browser Guard toolbar popup UI:
+    - Shows CONNECTED / STANDALONE status badge
+    - Shows 1-click Firefox Temporary Add-on Website Access button when needed
+    - Launches Zuignap Element Picker, @Creator Blocker, and AI Investigator
+    - Toggles Shorts Blocking, Stream Blocking, YouTube Ad Shield, and Smart Autoplay Skip
+  ============================================================================
+-->
 <html>
 <head>
   <meta charset="utf-8"/>
@@ -118,7 +129,7 @@
 <body>
   <div class="header">
     <div class="header-left">
-      <img src="icon32.png" width="20" height="20" alt="Spectra Logo"/>
+      <img src="icons/icon32.png" width="20" height="20" alt="Spectra Logo"/>
       <div>
         <div class="title">SPECTRA GUARD</div>
         <div style="font-size: 10px; color: var(--muted);">Native URL & Video Shield</div>
@@ -127,15 +138,51 @@
     <div id="statusBadge" class="badge badge-on">CONNECTED</div>
   </div>
 
+  <div id="permWarningBox" style="display:none;margin-bottom:12px;padding:10px;border:1.5px solid var(--magenta);border-radius:6px;background:rgba(255,43,214,0.14);">
+    <div style="font-size:11px;font-weight:700;color:#FF7BE5;margin-bottom:4px;">⚠️ Website Access Needed (Firefox Temporary Add-on)</div>
+    <div style="font-size:10px;color:var(--text);line-height:1.35;margin-bottom:8px;">Firefox disables YouTube &amp; website permissions on temporary add-ons until you click Allow below.</div>
+    <button type="button" id="btnGrantHostPerms" class="btn-picker" style="border-color:var(--magenta);background:var(--magenta);color:#0B0E14;">
+      ⚡ CLICK TO ALLOW YOUTUBE &amp; ALL WEBSITES
+    </button>
+  </div>
+
+  <div id="permGrantedBox" style="display:none;margin-bottom:10px;padding:5px 10px;border:1px solid rgba(0,230,118,0.45);border-radius:6px;background:rgba(0,230,118,0.08);font-size:10px;color:#00E676;font-weight:600;text-align:center;">
+    ✓ YouTube &amp; All Websites Access Active
+  </div>
+
   <div class="picker-box">
     <button type="button" id="btnElementPicker" class="btn-picker">
       🎯 ZUIGNAP / PICK ELEMENT TO BLOCK
     </button>
+    <button type="button" id="btnCreatorPicker" class="btn-picker" style="margin-top:8px;border-color:#00E676;color:#00E676;background:linear-gradient(135deg, rgba(0,230,118,0.16), rgba(0,229,255,0.12));">
+      👤 BLOCK YOUTUBE CREATOR (@HANDLE)
+    </button>
     <button type="button" id="btnAiInvestigatePicker" class="btn-picker" style="margin-top:8px;border-color:var(--magenta);color:#FF7BE5;background:linear-gradient(135deg, rgba(255,43,214,0.18), rgba(0,229,255,0.12));">
       🤖 INVESTIGATE ELEMENT WITH AI
     </button>
+
+    <!-- Live Diagnostic Session Flight Recorder Controls -->
+    <button type="button" id="btnStartDiagRec" class="btn-picker" style="margin-top:8px;border-color:#FFB020;color:#FFB020;background:linear-gradient(135deg, rgba(255,176,32,0.16), rgba(255,59,92,0.12));">
+      🔴 RECORD DIAGNOSTIC SESSION
+    </button>
+
+    <div id="diagRecActivePanel" style="display:none;margin-top:8px;padding:8px;border:1.5px solid #FF3B5C;border-radius:6px;background:rgba(255,59,92,0.12);">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+        <span style="font-size:11px;font-weight:700;color:#FF7B93;">● RECORDING SESSION</span>
+        <span id="diagRecStatsText" style="font-family:Consolas,monospace;font-size:10px;color:#E6EDF3;">00:00 · 0 events</span>
+      </div>
+      <div style="display:flex;gap:6px;">
+        <button type="button" id="btnMarkDiagIssue" class="btn-picker" style="flex:1;padding:6px 8px;font-size:10px;border-color:#FFB020;color:#FFB020;background:rgba(255,176,32,0.14);">
+          🚩 MARK ISSUE
+        </button>
+        <button type="button" id="btnStopDiagRec" class="btn-picker" style="flex:1.2;padding:6px 8px;font-size:10px;border-color:#FF3B5C;color:#FFF;background:rgba(255,59,92,0.35);">
+          ⏹️ STOP &amp; SEND
+        </button>
+      </div>
+    </div>
+
     <div class="picker-tip">
-      Pick to block, or let Spectra AI analyze stubborn ads &amp; overlays
+      Block a video/creator, analyze stubborn ads with AI, or record a diagnostic session for SpectraNetworkManager
     </div>
   </div>
 
@@ -168,6 +215,17 @@
     </div>
     <label class="switch">
       <input type="checkbox" id="toggleAds" checked>
+      <span class="slider"></span>
+    </label>
+  </div>
+
+  <div class="rule-item">
+    <div>
+      <div class="rule-title">Smart Autoplay Skip</div>
+      <div class="rule-desc">Auto-skips blocked videos &amp; creators at video end</div>
+    </div>
+    <label class="switch">
+      <input type="checkbox" id="toggleAutoSkipBlocked" checked>
       <span class="slider"></span>
     </label>
   </div>

@@ -121,7 +121,7 @@ public class MCPRegistryTests
         Assert.Null(initResp.Error);
         string initJson = JsonSerializer.Serialize(initResp.Result);
         Assert.Contains("SpectraGravity", initJson, StringComparison.Ordinal);
-        Assert.Contains("2.6.0", initJson, StringComparison.Ordinal);
+        Assert.Contains("2.6.5", initJson, StringComparison.Ordinal);
 
         MCPJsonRpcResponse listResp = await registry.HandleRpcRequestAsync(new MCPJsonRpcRequest
         {
@@ -172,22 +172,13 @@ public class LlamaNativeTests
         var logs = new List<string>();
         bool loaded = LlamaNative.EnsureLoaded(logs.Add);
         Assert.True(LlamaNative.IsCoreCpuDllsLoaded, string.Join(Environment.NewLine, logs));
+        Assert.True(loaded, "Expected dynamic-backend ggml.dll + llama.dll to load on both CUDA and CPU-only hosts:\n" + string.Join(Environment.NewLine, logs));
+        Assert.True(LlamaNative.IsDllLoaded);
+        Assert.True(File.Exists(LlamaNative.LoadedDllPath));
 
-        if (loaded)
-        {
-            Assert.True(LlamaNative.IsDllLoaded);
-            Assert.True(File.Exists(LlamaNative.LoadedDllPath));
-
-            string summary = LlamaNative.VerifyNativeSummary();
-            Assert.Contains("IsDllLoaded: True", summary, StringComparison.Ordinal);
-            Assert.Contains("ModelParams:", summary, StringComparison.Ordinal);
-        }
-        else
-        {
-            // Headless non-GPU CI runners (e.g., GitHub windows-latest) lack CUDA 13 cublas64_13.dll
-            // statically linked by the bundled CUDA build of ggml.dll. Only accept that specific case.
-            Assert.True(LlamaNative.IsCudaRuntimeMissing, string.Join(Environment.NewLine, logs));
-        }
+        string summary = LlamaNative.VerifyNativeSummary();
+        Assert.Contains("IsDllLoaded: True", summary, StringComparison.Ordinal);
+        Assert.Contains("ModelParams:", summary, StringComparison.Ordinal);
     }
 }
 
@@ -226,6 +217,7 @@ public sealed class SpectraServerTests : IDisposable
         int ollamaPort = GetFreeLoopbackPort();
 
         var engine = new StubLlmEngine();
+        await engine.LoadModelAsync("stub.gguf");
         var profiles = new ProfileManager(_tempDir);
         var mcp = new MCPRegistry();
 
@@ -240,6 +232,15 @@ public sealed class SpectraServerTests : IDisposable
         string statusJson = await statusResp.Content.ReadAsStringAsync();
         Assert.Contains("Native In-Process (llama.dll", statusJson, StringComparison.Ordinal);
         Assert.DoesNotContain("RTX 5060 Ti", statusJson, StringComparison.OrdinalIgnoreCase);
+
+        // End-to-end SSE streaming test via OllamaClient.AskQuestionStreamAsync
+        var client = new OllamaClient($"http://127.0.0.1:{primaryPort}", "stub.gguf");
+        var chunks = new List<string>();
+        await foreach (var piece in client.AskQuestionStreamAsync("You are Spectra AI.", [("user", "Can you tell me more about the program?")]))
+        {
+            chunks.Add(piece);
+        }
+        Assert.Equal("ok", string.Concat(chunks));
 
         HttpResponseMessage uiResp = await http.GetAsync(new Uri($"http://127.0.0.1:{primaryPort}/ui/SpectraUI.html"));
         uiResp.EnsureSuccessStatusCode();
@@ -271,10 +272,11 @@ public sealed class SpectraServerTests : IDisposable
         public bool DynamicVramEnabled { get; set; } = true;
         public int IdleTimeoutMinutes { get; set; } = 5;
         public TimeSpan? IdleRemaining => null;
-        public string CurrentModelPath => string.Empty;
-        public string CurrentModelName => "None";
+        public string CurrentModelPath { get; private set; } = string.Empty;
+        public string CurrentModelName => string.IsNullOrEmpty(CurrentModelPath) ? "None" : Path.GetFileName(CurrentModelPath);
         public int CurrentGpuLayers => 99;
         public string OffloadedLayersReport => "None";
+        public string LastLoadError => string.Empty;
         public int CurrentContextLength => 8192;
 
         public event Action<string>? OnLogReceived;
@@ -293,6 +295,7 @@ public sealed class SpectraServerTests : IDisposable
         public Task<bool> LoadModelAsync(string modelPath, int gpuLayers = 99, int contextLength = 8192, CancellationToken ct = default)
         {
             IsLoaded = true;
+            CurrentModelPath = modelPath;
             OnLogReceived?.Invoke($"Stub loaded {modelPath}");
             OnStatusChanged?.Invoke(true);
             return Task.FromResult(true);
@@ -374,6 +377,31 @@ public sealed class SuiteDiscoveryAndSafetyTests : IDisposable
 
         Assert.Equal(directExe, OllamaClient.FindSpectraGravityExecutablePath(_tempDir));
         Assert.Equal(directExe, CommitAiAdvisor.FindSpectraGravityExecutablePath(_tempDir));
+    }
+
+    [Fact]
+    public void SanitizeChatMessages_StripsLeadingAssistantBannersAndEnforcesAlternation()
+    {
+        var raw = new List<ChatMessage>
+        {
+            new() { Role = "system", Content = "You are Spectra AI." },
+            new() { Role = "assistant", Content = "Hello! Welcome banner." },
+            new() { Role = "assistant", Content = "Active target: RAVCpl64.exe" },
+            new() { Role = "user", Content = "Can you tell me more about the program?" },
+            new() { Role = "user", Content = "Also does it start with Windows?" },
+            new() { Role = "assistant", Content = "It is Realtek HD Audio Control Panel." },
+            new() { Role = "user", Content = "Is it safe to allow?" }
+        };
+
+        List<ChatMessage> cleaned = NativeLlamaBackend.SanitizeChatMessages(raw);
+        Assert.Equal(4, cleaned.Count);
+        Assert.Equal("system", cleaned[0].Role);
+        Assert.Equal("user", cleaned[1].Role);
+        Assert.Contains("Can you tell me more", cleaned[1].Content, StringComparison.Ordinal);
+        Assert.Contains("Also does it start with Windows?", cleaned[1].Content, StringComparison.Ordinal);
+        Assert.Equal("assistant", cleaned[2].Role);
+        Assert.Equal("user", cleaned[3].Role);
+        Assert.Equal("Is it safe to allow?", cleaned[3].Content);
     }
 
     [Fact]

@@ -18,9 +18,9 @@
     <Company>Biohazard Corp</Company>
     <Product>SpectraNetworkManager</Product>
     <Authors>Biohazard Corp / Creator-NL</Authors>
-    <Version>2.6.0</Version>
-    <AssemblyVersion>2.6.0.0</AssemblyVersion>
-    <FileVersion>2.6.0.0</FileVersion>
+    <Version>2.6.5</Version>
+    <AssemblyVersion>2.6.5.0</AssemblyVersion>
+    <FileVersion>2.6.5.0</FileVersion>
   </PropertyGroup>
   <!-- Keep shared serialization/metadata packages aligned across all EXEs co-located in publish/app -->
   <ItemGroup>

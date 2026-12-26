@@ -131,6 +131,8 @@ public partial class MainWindow : Window
     public ObservableCollection<AiChatMessage> AiChatMessages { get; } = new();
     public ObservableCollection<QuarantineSnapshot> QuarantinedItems { get; } = new();
     private readonly BrowserGuardManager _browserGuardManager;
+    private readonly BrowserGuardSessionStore _browserSessionStore = new();
+    private List<BrowserGuardDiagnosticSession> _loadedBrowserSessions = new();
     private System.IO.FileSystemWatcher? _browserGuardWatcher;
     private CancellationTokenSource? _browserGuardDebounceCts;
     private readonly AiInvestigationDatabase _aiDb = new();
@@ -148,6 +150,7 @@ public partial class MainWindow : Window
         _browserGuardManager = new BrowserGuardManager();
         SingleInstanceManager.BrowserGuardChanged += OnBrowserGuardExternalSignalReceived;
         SingleInstanceManager.AiAdInvestigationReceived += OnAiAdInvestigationReceived;
+        SingleInstanceManager.BrowserSessionSaved += OnBrowserSessionSavedReceived;
         _aiCoordinator = new AiInvestigationCoordinator(
             _processResolver,
             _hashCache,
@@ -174,12 +177,13 @@ public partial class MainWindow : Window
         GuardPendingGrid.ItemsSource = GuardPendingRequests;
         InitPacketCaptureInterfaces();
         InitTvMobileAndBrowserGuardUi();
+        InitControlledInstallUi();
         InitThreatHunting();
         InitAutonomousSentinel();
         _downloadLimiter = new DownloadRateLimiter(_etw, pid => _suspendController?.IsSuspendedBySentinel(pid) == true);
         InitMinimalMode();
         DataContext = this;
-        AiChatMessages.Add(new AiChatMessage("Spectra AI", "Hello! I am your Spectra AI security assistant. You can ask me questions about any inspected program, network telemetry, suspicious processes, or general security recommendations.", isUser: false));
+        AiChatMessages.Add(new AiChatMessage("Spectra AI", "Hello! I am your Spectra AI security assistant. You can ask me questions about any inspected program, network telemetry, suspicious processes, or general security recommendations.", isUser: false, isSyntheticBanner: true));
         DnsAdaptersList.ItemsSource = DnsAdapters;
         _dnsSwitch.StateChanged += _ => Dispatcher.BeginInvoke(new Action(UpdateDnsSwitchUi));
 
@@ -245,6 +249,7 @@ public partial class MainWindow : Window
             _gatewayRouter?.Dispose();
             _dhcpServer?.Dispose();
             DisposeAutonomousSentinel();
+            DisposeControlledInstall();
             _aiDb.Dispose();
         };
 
@@ -315,7 +320,9 @@ public partial class MainWindow : Window
             {
                 _suppressAiTwoStepChanged = false;
             }
+            _aiCoordinator.Ollama.ComputeMode = _appSettings.Settings.AiComputeDevice;
             PopulateAiModelCombo(_appSettings.Settings.OllamaModel);
+            PopulateAiComputeDeviceCombo(_appSettings.Settings.AiComputeDevice);
             PopulateAiSleepCombo(_appSettings.Settings.SpectraGravitySleepTimeoutMinutes);
             PopulateAiPersonaCombo(_appSettings.Settings.AiPromptPersona);
             LocalizationManager.CurrentLanguage = _appSettings.Settings.Language;
@@ -512,6 +519,8 @@ public partial class MainWindow : Window
                 }
             }
         }
+
+        RecordControlledInstallConnections(tick.Connections);
 
         foreach (var conn in tick.Connections)
         {
@@ -5189,14 +5198,23 @@ public partial class MainWindow : Window
         {
             RefreshStartupItems();
         }
+        else if (ProgramsSubTabControlledInstall?.IsChecked == true)
+        {
+            RefreshControlledInstallVault();
+        }
     }
 
     private void UpdateProgramsSubTabVisibility()
     {
         if (ProgramsActiveSubPanel == null || ProgramsStartupSubPanel == null) return;
         bool startupSelected = ProgramsSubTabStartup?.IsChecked == true;
-        ProgramsActiveSubPanel.Visibility = startupSelected ? Visibility.Collapsed : Visibility.Visible;
+        bool controlledSelected = ProgramsSubTabControlledInstall?.IsChecked == true;
+        ProgramsActiveSubPanel.Visibility = (!startupSelected && !controlledSelected) ? Visibility.Visible : Visibility.Collapsed;
         ProgramsStartupSubPanel.Visibility = startupSelected ? Visibility.Visible : Visibility.Collapsed;
+        if (ProgramsControlledInstallSubPanel != null)
+        {
+            ProgramsControlledInstallSubPanel.Visibility = controlledSelected ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 
     // ---- Startup Manager -------------------------------------------------------------------
@@ -8122,7 +8140,7 @@ public partial class MainWindow : Window
 
     private void InitTvMobileAndBrowserGuardUi()
     {
-        GuardResourceTypeCombo.ItemsSource = new[] { "All Types", "Media / Video", "Sub-frame (iFrame)", "Script", "XHR / Fetch" };
+        GuardResourceTypeCombo.ItemsSource = new[] { "All Types", "YouTube Creator (@Handle)", "Media / Video", "Sub-frame (iFrame)", "Script", "XHR / Fetch" };
         GuardResourceTypeCombo.SelectedIndex = 0;
 
         TvGroupAssignCombo.ItemsSource = new[] { TvMobileManager.SmartTvsGroupName, TvMobileManager.MobileDevicesGroupName, "Default" };
@@ -9441,6 +9459,7 @@ public partial class MainWindow : Window
 
     private void RefreshBrowserGuardUi()
     {
+        RefreshBrowserSessionsUi();
         bool isRegistered = BrowserExtensionHost.IsHostRegistered();
         if (isRegistered)
         {
@@ -9535,6 +9554,7 @@ public partial class MainWindow : Window
             if (GuardBlockAnnotationsCheck != null) GuardBlockAnnotationsCheck.IsChecked = _browserGuardManager.Config.BlockYouTubeAnnotations;
             if (GuardBlockReelsCheck != null) GuardBlockReelsCheck.IsChecked = _browserGuardManager.Config.CustomRules.Any(r => r.Id == "ig-reels" && r.Enabled);
             if (GuardAutoApprovePickerCheck != null) GuardAutoApprovePickerCheck.IsChecked = _browserGuardManager.Config.AutoApproveElementPickerBlocks;
+            if (GuardAutoSkipBlockedCheck != null) GuardAutoSkipBlockedCheck.IsChecked = _browserGuardManager.Config.AutoSkipBlockedYouTubeAutoplay;
         }
         finally
         {
@@ -10434,6 +10454,200 @@ public partial class MainWindow : Window
         });
     }
 
+    private void OnBrowserSessionSavedReceived()
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            RefreshBrowserSessionsUi();
+            var newest = _loadedBrowserSessions.FirstOrDefault();
+            if (newest != null)
+            {
+                StatusText.Text = $"📼 Browser Guard diagnostic session saved ({newest.EventCount} events, {newest.AdsDetected} ads, {newest.AnomaliesDetected} anomalies).";
+            }
+        });
+    }
+
+    private void OnBrowserGuardSubTabChanged(object sender, RoutedEventArgs e)
+    {
+        if (BrowserGuardRulesSubPanel == null || BrowserGuardSessionsSubPanel == null) return;
+        bool showSessions = BrowserGuardSubTabSessions?.IsChecked == true;
+        BrowserGuardRulesSubPanel.Visibility = showSessions ? Visibility.Collapsed : Visibility.Visible;
+        BrowserGuardSessionsSubPanel.Visibility = showSessions ? Visibility.Visible : Visibility.Collapsed;
+        if (showSessions)
+        {
+            RefreshBrowserSessionsUi();
+        }
+    }
+
+    private void RefreshBrowserSessionsUi()
+    {
+        try
+        {
+            string? prevSelectedId = (BrowserSessionsGrid?.SelectedItem as BrowserGuardDiagnosticSession)?.SessionId;
+            _loadedBrowserSessions = _browserSessionStore.LoadAllSessions();
+
+            if (BrowserGuardSubTabSessions != null)
+            {
+                BrowserGuardSubTabSessions.Content = $"📼 Recorded Sessions ({_loadedBrowserSessions.Count})";
+            }
+
+            if (BrowserSessionsGrid != null)
+            {
+                BrowserSessionsGrid.ItemsSource = null;
+                BrowserSessionsGrid.ItemsSource = _loadedBrowserSessions;
+
+                var toSelect = _loadedBrowserSessions.FirstOrDefault(s => s.SessionId == prevSelectedId)
+                               ?? _loadedBrowserSessions.FirstOrDefault();
+                if (toSelect != null)
+                {
+                    BrowserSessionsGrid.SelectedItem = toSelect;
+                }
+                else
+                {
+                    if (BrowserSessionEventsGrid != null) BrowserSessionEventsGrid.ItemsSource = null;
+                    if (BrowserSessionTimelineHeaderText != null)
+                    {
+                        BrowserSessionTimelineHeaderText.Text = "⏱️ SESSION TIMELINE — No recorded sessions yet. Click '🔴 RECORD DIAGNOSTIC SESSION' in your browser toolbar.";
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            RotatingFileLogger.LogWarn($"RefreshBrowserSessionsUi note: {ex.Message}");
+        }
+    }
+
+    private void OnBrowserSessionSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        RenderSelectedBrowserSessionTimeline();
+    }
+
+    private void OnBrowserSessionPhaseFilterChanged(object sender, SelectionChangedEventArgs e)
+    {
+        RenderSelectedBrowserSessionTimeline();
+    }
+
+    private void RenderSelectedBrowserSessionTimeline()
+    {
+        if (BrowserSessionsGrid == null || BrowserSessionEventsGrid == null) return;
+        var selected = BrowserSessionsGrid.SelectedItem as BrowserGuardDiagnosticSession;
+        if (selected == null)
+        {
+            BrowserSessionEventsGrid.ItemsSource = null;
+            return;
+        }
+
+        string filterTag = (BrowserSessionPhaseFilterCombo?.SelectedItem as ComboBoxItem)?.Tag as string ?? "ALL";
+        IEnumerable<BrowserGuardSessionEvent> events = selected.Events ?? new List<BrowserGuardSessionEvent>();
+
+        events = filterTag switch
+        {
+            "FLAGGED" => events.Where(ev =>
+                string.Equals(ev.EventType, "USER_BOOKMARK", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(ev.EventType, "ANOMALY_AUTO_DETECTED", StringComparison.OrdinalIgnoreCase)),
+            "START" => events.Where(ev => string.Equals(ev.Phase, "START", StringComparison.OrdinalIgnoreCase)),
+            "MIDDLE" => events.Where(ev => string.Equals(ev.Phase, "MIDDLE", StringComparison.OrdinalIgnoreCase)),
+            "END" => events.Where(ev => string.Equals(ev.Phase, "END", StringComparison.OrdinalIgnoreCase)),
+            "ADS" => events.Where(ev =>
+                string.Equals(ev.EventType, "AD_DETECTED", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(ev.EventType, "AD_CLEARED", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(ev.EventType, "ACTION_TAKEN", StringComparison.OrdinalIgnoreCase)),
+            _ => events
+        };
+
+        var filteredList = events.ToList();
+        BrowserSessionEventsGrid.ItemsSource = filteredList;
+        if (BrowserSessionTimelineHeaderText != null)
+        {
+            BrowserSessionTimelineHeaderText.Text =
+                $"⏱️ SESSION {selected.SessionId} ({selected.StartedLocalDisplay}) — Showing {filteredList.Count} of {selected.EventCount} events | {selected.VideosCount} videos | {selected.AdsDetected} ads | {selected.HealthStatusDisplay}";
+        }
+    }
+
+    private List<BrowserGuardDiagnosticSession> GetSelectedBrowserSessions()
+    {
+        if (BrowserSessionsGrid == null) return new List<BrowserGuardDiagnosticSession>();
+        var list = BrowserSessionsGrid.SelectedItems.OfType<BrowserGuardDiagnosticSession>().ToList();
+        if (list.Count == 0 && _loadedBrowserSessions.Count > 0)
+        {
+            list.Add(_loadedBrowserSessions[0]);
+        }
+        return list;
+    }
+
+    private void OnAnalyzeBrowserSessionWithAiClick(object sender, RoutedEventArgs e)
+    {
+        var selected = GetSelectedBrowserSessions();
+        if (selected.Count == 0)
+        {
+            Info("No recorded diagnostic sessions available yet.\n\nClick '🔴 RECORD DIAGNOSTIC SESSION' in Firefox's Spectra Browser Guard toolbar, watch YouTube, and click Stop to record a session first.");
+            return;
+        }
+
+        string prompt = BrowserGuardSessionStore.BuildSpectraAiPrompt(selected);
+        AiTab.IsChecked = true;
+        SendAiChatMessage(prompt);
+        StatusText.Text = $"🤖 Sent {selected.Count} Browser Guard diagnostic session(s) to Spectra AI for root-cause analysis.";
+    }
+
+    private void OnCopyBrowserSessionReportClick(object sender, RoutedEventArgs e)
+    {
+        var selected = GetSelectedBrowserSessions();
+        if (selected.Count == 0)
+        {
+            Info("Select a recorded session first (or record one from the Firefox toolbar popup).");
+            return;
+        }
+
+        string report = selected.Count == 1
+            ? BrowserGuardSessionStore.FormatCompactMarkdownReport(selected[0])
+            : BrowserGuardSessionStore.BuildSpectraAiPrompt(selected);
+        try
+        {
+            System.Windows.Clipboard.SetText(report);
+            StatusText.Text = $"📋 Copied diagnostic Markdown report for {selected.Count} session(s) to clipboard!";
+        }
+        catch (Exception ex)
+        {
+            Error("Could not copy report to clipboard", ex);
+        }
+    }
+
+    private void OnOpenBrowserSessionsFolderClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("explorer.exe", _browserSessionStore.SessionsDirectory) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            Error("Could not open browser-sessions folder", ex);
+        }
+    }
+
+    private void OnRefreshBrowserSessionsClick(object sender, RoutedEventArgs e)
+    {
+        RefreshBrowserSessionsUi();
+        StatusText.Text = $"🔄 Loaded {_loadedBrowserSessions.Count} recorded Browser Guard session(s).";
+    }
+
+    private void OnDeleteBrowserSessionClick(object sender, RoutedEventArgs e)
+    {
+        var selected = GetSelectedBrowserSessions();
+        if (selected.Count == 0) return;
+        int deleted = 0;
+        foreach (var s in selected)
+        {
+            if (_browserSessionStore.DeleteSession(string.IsNullOrWhiteSpace(s.FileName) ? s.SessionId : s.FileName))
+            {
+                deleted++;
+            }
+        }
+        RefreshBrowserSessionsUi();
+        StatusText.Text = $"🗑️ Deleted {deleted} recorded diagnostic session(s).";
+    }
+
     private void UpdateAiSummaryBanner(AdInvestigationRecord? latest)
     {
         if (GuardAiSummaryBanner == null || latest == null) return;
@@ -10550,9 +10764,23 @@ public partial class MainWindow : Window
         {
             try
             {
-                // 1. Look for the local Mozilla-signed XPI in the installation directory
-                string localXpi = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "extensions", "spectra-browser-guard", "spectra-browser-guard.xpi");
-                if (File.Exists(localXpi))
+                // 1. Look for the local Mozilla-signed XPI in dist/ (with fallback to root)
+                string extBaseDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "extensions", "spectra-browser-guard");
+                string distDir = Path.Combine(extBaseDir, "dist");
+                string? localXpi = null;
+                if (Directory.Exists(distDir))
+                {
+                    localXpi = Directory.GetFiles(distDir, "*.xpi")
+                        .OrderByDescending(File.GetLastWriteTimeUtc)
+                        .FirstOrDefault();
+                }
+                if (string.IsNullOrEmpty(localXpi))
+                {
+                    string legacyRootXpi = Path.Combine(extBaseDir, "spectra-browser-guard.xpi");
+                    if (File.Exists(legacyRootXpi)) localXpi = legacyRootXpi;
+                }
+
+                if (!string.IsNullOrEmpty(localXpi) && File.Exists(localXpi))
                 {
                     string[] firefoxCandidates = new[]
                     {
@@ -10575,7 +10803,7 @@ public partial class MainWindow : Window
                 }
 
                 // 2. Fallback to web link if local file is missing
-                string xpiUrl = "https://addons.mozilla.org/firefox/downloads/file/5207291/4f3218a9228640cd957b-2.0.2.xpi";
+                string xpiUrl = "https://addons.mozilla.org/firefox/downloads/file/5473557/4f3218a9228640cd957b-2.6.5.xpi";
                 Process.Start(new ProcessStartInfo(xpiUrl) { UseShellExecute = true });
                 StatusText.Text = "Opened Firefox installation prompt for Spectra Browser Guard & YouTube AdShield.";
             }
@@ -10661,7 +10889,7 @@ public partial class MainWindow : Window
             if (BrowserExtensionHost.RegisterHost(hostExe, out string err))
             {
                 RefreshBrowserGuardUi();
-                Info("Spectra Browser Guard Host registered successfully for Chrome, Edge, and Mozilla Firefox!\n\nTo activate the extension in Firefox:\n1. Click '📁 Open Extension Folder'\n2. In Firefox, go to: about:debugging#/runtime/this-firefox\n3. Click 'Load Temporary Add-on...'\n4. Select 'spectra-browser-guard.xpi' (or manifest.json).\n\nIn Chrome / Edge:\n1. Go to chrome://extensions and enable 'Developer Mode'\n2. Click 'Load Unpacked' and select the extension folder.");
+                Info("Spectra Browser Guard Host registered successfully for Chrome, Edge, and Mozilla Firefox!\n\nTo install the signed Firefox release:\n• Click 'Install Extensions -> 🦊 Mozilla Firefox (1-Click Install Signed Extension)'.\n\nFor live developer testing in Firefox:\n1. Click '📁 Open Extension Folder'\n2. In Firefox, go to: about:debugging#/runtime/this-firefox\n3. Click 'Load Temporary Add-on...'\n4. Select 'manifest.json' (edits reload live with 1 click!).\n\nIn Chrome / Edge:\n1. Go to chrome://extensions and enable 'Developer Mode'\n2. Click 'Load Unpacked' and select the extension folder.");
             }
             else
             {
@@ -10686,18 +10914,7 @@ public partial class MainWindow : Window
                 else Directory.CreateDirectory(extDir);
             }
 
-            // Ensure spectra-browser-guard.xpi exists so Firefox's Add-on file dialog shows it immediately
-            string xpiPath = Path.Combine(extDir, "spectra-browser-guard.xpi");
-            string zipPath = Path.Combine(extDir, "spectra-browser-guard.zip");
-            if (!File.Exists(xpiPath) && File.Exists(zipPath))
-            {
-                try { File.Copy(zipPath, xpiPath, true); } catch { }
-            }
-            else if (!File.Exists(zipPath) && File.Exists(xpiPath))
-            {
-                try { File.Copy(xpiPath, zipPath, true); } catch { }
-            }
-
+            // Keep root extension source directory clean (packaged .xpi / .zip archives live inside dist/)
             Process.Start(new ProcessStartInfo("explorer.exe", extDir) { UseShellExecute = true });
         }
         catch (Exception ex)
@@ -10729,6 +10946,8 @@ public partial class MainWindow : Window
         _browserGuardManager.Config.ShowInPagePlaceholder = GuardPlaceholderCheck.IsChecked == true;
         if (GuardAutoApprovePickerCheck != null)
             _browserGuardManager.Config.AutoApproveElementPickerBlocks = GuardAutoApprovePickerCheck.IsChecked == true;
+        if (GuardAutoSkipBlockedCheck != null)
+            _browserGuardManager.Config.AutoSkipBlockedYouTubeAutoplay = GuardAutoSkipBlockedCheck.IsChecked == true;
 
         _browserGuardManager.ToggleRule("yt-shorts", GuardBlockShortsCheck.IsChecked == true);
         _browserGuardManager.ToggleRule("yt-video-stream", GuardBlockStreamsCheck.IsChecked == true);
@@ -10745,19 +10964,29 @@ public partial class MainWindow : Window
         string pattern = GuardPatternBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(pattern))
         {
-            Info("Please enter a URL match pattern (e.g. *://*.youtube.com/shorts/* or *://*.site.com/*).");
+            Info("Please enter a YouTube Creator handle (e.g. @AsmonTV) or a URL match pattern (e.g. *://*.site.com/*).");
             return;
         }
 
         string title = GuardTitleBox.Text.Trim();
         string resType = GuardResourceTypeCombo.SelectedItem switch
         {
+            "YouTube Creator (@Handle)" => "creator",
             "Media / Video" => "media",
             "Sub-frame (iFrame)" => "sub_frame",
             "Script" => "script",
             "XHR / Fetch" => "xmlhttprequest",
             _ => "all"
         };
+
+        if (resType == "creator" &&
+            !pattern.Contains("://", StringComparison.Ordinal) &&
+            !pattern.Contains("youtube.com", StringComparison.OrdinalIgnoreCase) &&
+            !pattern.StartsWith('@') &&
+            !pattern.StartsWith('*'))
+        {
+            pattern = "@" + pattern;
+        }
 
         _browserGuardManager.AddRule(title, pattern, $"Custom rule for {pattern}", GuardAction.Block, resType);
         GuardPatternBox.Text = "";
@@ -10898,6 +11127,7 @@ public partial class MainWindow : Window
 
         GuardInspectorResourceText.Text = row.Rule.ResourceType switch
         {
+            "creator" => "creator (blocks YouTube Creator across Home/Search/Sidebar feeds, Shorts, Watch player & Channel pages)",
             "main_frame" => "main_frame (intercepts full top-level web page loads / navigation)",
             "media" => "media (intercepts streaming video / audio data chunks)",
             "xmlhttprequest" => "xmlhttprequest (intercepts background fetch, AJAX, and API beacons)",
@@ -10912,7 +11142,17 @@ public partial class MainWindow : Window
             GuardInspectorAddedText.Text = row.DateAddedDisplay;
         }
 
-        if (BrowserGuardManager.TryExtractYouTubeVideoId(row.Pattern, out string videoId))
+        if (string.Equals(row.Rule.ResourceType, "creator", StringComparison.OrdinalIgnoreCase) ||
+            BrowserGuardManager.TryExtractYouTubeCreator(row.Pattern, out _, out _, out _))
+        {
+            BrowserGuardManager.TryExtractYouTubeCreator(row.Pattern, out string cLabel, out _, out _);
+            string dispCreator = !string.IsNullOrWhiteSpace(row.Rule.CreatorHandle) ? row.Rule.CreatorHandle : cLabel;
+            GuardInspectorEngineText.Text = $"👤 YouTube Creator Shield ({dispCreator}) • Enforced via Feed Card Purger + Watch Owner Guard + MV3 DNR";
+            GuardInspectorDescText.Text = string.IsNullOrWhiteSpace(row.Description)
+                ? $"Hides all video cards, Shorts reels, and search results from {dispCreator}, blocks watch-page playback for their uploads, and blocks their channel URL."
+                : row.Description;
+        }
+        else if (BrowserGuardManager.TryExtractYouTubeVideoId(row.Pattern, out string videoId))
         {
             GuardInspectorEngineText.Text = $"🎯 YouTube Video Interceptor (Video ID: {videoId}) • Enforced via DeclarativeNetRequest + Spectra DOM Shield";
             GuardInspectorDescText.Text = string.IsNullOrWhiteSpace(row.Description)
@@ -11409,7 +11649,8 @@ public partial class MainWindow : Window
         AiChatMessages.Add(new AiChatMessage(
             "Spectra AI",
             $"🎯 Active target: {report.ProcessName} (Verdict: {report.FormatVerdictBadge()}, Risk: {report.RiskScore}/100).\n{report.ExecutiveSummary}\n\nYou can ask follow-up questions about this target below.",
-            isUser: false));
+            isUser: false,
+            isSyntheticBanner: true));
         AiChatScrollViewer?.ScrollToEnd();
     }
 
@@ -11474,14 +11715,86 @@ public partial class MainWindow : Window
                 AiModelCombo.Items.Add(m);
             }
 
-            AiModelCombo.SelectedItem = models.FirstOrDefault(m => m.Equals(target, StringComparison.OrdinalIgnoreCase)) ?? target;
-            AiModelCombo.Text = target;
+            AiModelCombo.SelectedItem = models.FirstOrDefault(m => m.Equals(target, StringComparison.OrdinalIgnoreCase))
+                                        ?? (AiModelCombo.Items.Count > 0 ? AiModelCombo.Items[0] : null);
             _aiCoordinator.Ollama.DefaultModel = target;
         }
         finally
         {
             _suppressAiModelComboSelectionChanged = false;
         }
+    }
+
+    private bool _suppressAiComputeDeviceSelectionChanged;
+
+    private void PopulateAiComputeDeviceCombo(string? currentMode)
+    {
+        if (AiComputeDeviceCombo == null) return;
+
+        _suppressAiComputeDeviceSelectionChanged = true;
+        try
+        {
+            AiComputeDeviceCombo.Items.Clear();
+            var options = new (string Label, string Mode)[]
+            {
+                ("Auto (GPU/CPU)", "Auto"),
+                ("CPU RAM (0 VRAM)", "Cpu"),
+                ("GPU VRAM (CUDA)", "Gpu")
+            };
+
+            string target = string.IsNullOrWhiteSpace(currentMode) ? "Auto" : currentMode;
+            ComboBoxItem? selectedItem = null;
+            foreach (var opt in options)
+            {
+                var item = new ComboBoxItem { Content = opt.Label, Tag = opt.Mode };
+                AiComputeDeviceCombo.Items.Add(item);
+                if (string.Equals(opt.Mode, target, StringComparison.OrdinalIgnoreCase))
+                    selectedItem = item;
+            }
+
+            AiComputeDeviceCombo.SelectedItem = selectedItem ?? AiComputeDeviceCombo.Items[0];
+        }
+        finally
+        {
+            _suppressAiComputeDeviceSelectionChanged = false;
+        }
+    }
+
+    private async void OnAiComputeDeviceSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded || _suppressAiComputeDeviceSelectionChanged) return;
+        if (AiComputeDeviceCombo.SelectedItem is not ComboBoxItem selectedItem || selectedItem.Tag is not string mode)
+            return;
+
+        _aiCoordinator.Ollama.ComputeMode = mode;
+        _appSettings.Save(_appSettings.Settings with
+        {
+            AiComputeDevice = mode
+        });
+
+        try
+        {
+            var status = await _aiCoordinator.Ollama.GetStatusAsync();
+            string targetDesc = (string.Equals(mode, "Cpu", StringComparison.OrdinalIgnoreCase) || !status.CudaAvailable)
+                ? "Normal System RAM (CPU)"
+                : "GPU VRAM (CUDA)";
+            StatusText.Text = $"Spectra AI compute target set to {mode} ({targetDesc}).";
+
+            // If a model is currently loaded and user switched between GPU and CPU, reload into the newly requested memory target
+            if (status.IsOnline && status.IsLoaded && !string.IsNullOrWhiteSpace(status.ModelName))
+            {
+                bool currentlyOnGpu = status.GpuLayers > 0 && status.CudaAvailable;
+                bool wantCpu = string.Equals(mode, "Cpu", StringComparison.OrdinalIgnoreCase);
+                if ((wantCpu && currentlyOnGpu) || (!wantCpu && !currentlyOnGpu && status.CudaAvailable))
+                {
+                    AiOllamaStatusText.Text = $"⏳ SpectraGravity AI Core: Reloading {status.ModelName} into {targetDesc}...";
+                    AiOllamaStatusText.Foreground = (Brush)FindResource("Amber");
+                    await _aiCoordinator.Ollama.LoadModelAsync(status.ModelName, _aiCoordinator.Ollama.EffectiveDefaultGpuLayers, 8192);
+                    await CheckOllamaStatusAsync();
+                }
+            }
+        }
+        catch { }
     }
 
     private bool _suppressAiSleepComboSelectionChanged;
@@ -11721,15 +12034,25 @@ public partial class MainWindow : Window
                                      (status.IsStandby && status.StandbyModel.Equals(trimmed, StringComparison.OrdinalIgnoreCase));
                 if (!alreadyActive)
                 {
-                    AiOllamaStatusText.Text = $"⏳ SpectraGravity AI Core: Loading {trimmed} into GPU VRAM...";
+                    bool useCpuRam = string.Equals(_aiCoordinator.Ollama.ComputeMode, "Cpu", StringComparison.OrdinalIgnoreCase) || !status.CudaAvailable;
+                    string memTarget = useCpuRam ? "Normal System RAM (CPU)" : "GPU VRAM (CUDA)";
+                    AiOllamaStatusText.Text = $"⏳ SpectraGravity AI Core: Loading {trimmed} into {memTarget}...";
                     AiOllamaStatusText.Foreground = (Brush)FindResource("Amber");
-                    StatusText.Text = $"Loading GGUF model '{trimmed}' in SpectraGravity AI Core (llama.dll)...";
+                    StatusText.Text = $"Loading GGUF model '{trimmed}' into {memTarget} via native llama.dll...";
 
-                    bool loaded = await _aiCoordinator.Ollama.LoadModelAsync(trimmed, 99, 8192);
+                    bool loaded = await _aiCoordinator.Ollama.LoadModelAsync(trimmed, _aiCoordinator.Ollama.EffectiveDefaultGpuLayers, 8192);
                     await CheckOllamaStatusAsync();
                     if (loaded)
                     {
-                        StatusText.Text = $"SpectraGravity AI Core loaded '{trimmed}' into GPU VRAM!";
+                        StatusText.Text = $"SpectraGravity AI Core loaded '{trimmed}' into {memTarget}!";
+                    }
+                    else
+                    {
+                        var postStatus = await _aiCoordinator.Ollama.GetStatusAsync();
+                        string reason = !string.IsNullOrWhiteSpace(postStatus.LastError)
+                            ? postStatus.LastError
+                            : $"Could not load '{trimmed}' into {memTarget} (check model path and free RAM).";
+                        StatusText.Text = $"⚠️ {reason}";
                     }
                 }
             }
@@ -11836,16 +12159,34 @@ public partial class MainWindow : Window
                     : " • Always On";
                 AiOllamaStatusText.Text = $"🟢 SpectraGravity AI Core: {status.ModelName} ({layersInfo}{vramTag})";
                 AiOllamaStatusText.Foreground = (Brush)FindResource("Cyan");
+                if (AiLoadUnloadModelButton != null)
+                {
+                    AiLoadUnloadModelButton.Content = "⏏ Unload";
+                    AiLoadUnloadModelButton.Foreground = (Brush)FindResource("Amber");
+                    AiLoadUnloadModelButton.ToolTip = $"Unload {status.ModelName} from memory now (0 MB footprint).";
+                }
             }
             else if (status.IsStandby)
             {
                 AiOllamaStatusText.Text = $"🌙 SpectraGravity AI Core: Standby ({status.StandbyModel} — Auto-Wake Ready)";
                 AiOllamaStatusText.Foreground = (Brush)FindResource("Amber");
+                if (AiLoadUnloadModelButton != null)
+                {
+                    AiLoadUnloadModelButton.Content = "⚡ Load";
+                    AiLoadUnloadModelButton.Foreground = (Brush)FindResource("Cyan");
+                    AiLoadUnloadModelButton.ToolTip = "Wake / load the selected GGUF model into GPU VRAM or CPU RAM now.";
+                }
             }
             else
             {
                 AiOllamaStatusText.Text = $"🟡 SpectraGravity AI Core Online (Ready to Load {_aiCoordinator.Ollama.DefaultModel})";
                 AiOllamaStatusText.Foreground = (Brush)FindResource("Cyan");
+                if (AiLoadUnloadModelButton != null)
+                {
+                    AiLoadUnloadModelButton.Content = "⚡ Load";
+                    AiLoadUnloadModelButton.Foreground = (Brush)FindResource("Cyan");
+                    AiLoadUnloadModelButton.ToolTip = "Load the selected GGUF model into GPU VRAM or CPU RAM now.";
+                }
             }
         }
         else
@@ -11857,6 +12198,12 @@ public partial class MainWindow : Window
                 AiLaunchSpectraGravityButton.Visibility = OllamaClient.FindSpectraGravityExecutablePath() != null
                     ? Visibility.Visible
                     : Visibility.Collapsed;
+            }
+            if (AiLoadUnloadModelButton != null)
+            {
+                AiLoadUnloadModelButton.Content = "⚡ Load";
+                AiLoadUnloadModelButton.Foreground = (Brush)FindResource("Cyan");
+                AiLoadUnloadModelButton.ToolTip = "Launch SpectraGravity AI Core and load the selected GGUF model.";
             }
         }
     }
@@ -11962,12 +12309,14 @@ public partial class MainWindow : Window
             bool? result = dlg.ShowDialog();
             if (result == true && dlg.Confirmed)
             {
+                _aiCoordinator.Ollama.ComputeMode = dlg.SelectedComputeDevice;
                 _appSettings.Save(_appSettings.Settings with
                 {
                     TwoStepSentinelEnabled = true,
                     GatekeeperModel = dlg.SelectedGatekeeperModel,
                     OllamaModel = dlg.SelectedSpecialistModel,
-                    SpectraGravitySleepTimeoutMinutes = dlg.SelectedSleepTimeoutMinutes
+                    SpectraGravitySleepTimeoutMinutes = dlg.SelectedSleepTimeoutMinutes,
+                    AiComputeDevice = dlg.SelectedComputeDevice
                 });
 
                 _suppressAiTwoStepChanged = true;
@@ -11981,6 +12330,7 @@ public partial class MainWindow : Window
                 }
 
                 PopulateAiModelCombo(dlg.SelectedSpecialistModel);
+                PopulateAiComputeDeviceCombo(dlg.SelectedComputeDevice);
                 PopulateAiSleepCombo(dlg.SelectedSleepTimeoutMinutes);
 
                 _ = _aiCoordinator.Ollama.ConfigureDynamicVramAsync(
@@ -12310,10 +12660,111 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void OnAiLoadUnloadModelClick(object sender, RoutedEventArgs e)
+    {
+        if (AiLoadUnloadModelButton != null)
+            AiLoadUnloadModelButton.IsEnabled = false;
+
+        try
+        {
+            var status = await _aiCoordinator.Ollama.GetStatusAsync();
+            if (status.IsOnline && status.IsLoaded)
+            {
+                StatusText.Text = $"Unloading '{status.ModelName}' from memory...";
+                await _aiCoordinator.Ollama.UnloadModelAsync();
+                await CheckOllamaStatusAsync();
+                StatusText.Text = $"🛏️ Unloaded '{status.ModelName}' and freed memory.";
+                return;
+            }
+
+            if (!IsMinimalAiModelLoadingAllowed)
+            {
+                Info("Minimal Mode is currently active with '0 MB VRAM Lock'.\n\nTurn off Minimal Mode in the top header (or switch Minimal Mode's AI Policy to '1B Model Only' / 'Allow All') to load a GGUF model.");
+                return;
+            }
+
+            if (!status.IsOnline)
+            {
+                if (!OllamaClient.TryLaunchSpectraGravityApp(out string launchMsg, startMinimized: true))
+                {
+                    Info($"Could not launch SpectraGravity AI Core:\n{launchMsg}");
+                    return;
+                }
+
+                AiOllamaStatusText.Text = "🚀 Starting SpectraGravity AI Core (llama.dll)...";
+                AiOllamaStatusText.Foreground = (Brush)FindResource("Amber");
+                StatusText.Text = "Starting SpectraGravity AI Core in background...";
+
+                for (int i = 0; i < 14; i++)
+                {
+                    await Task.Delay(500);
+                    status = await _aiCoordinator.Ollama.GetStatusAsync();
+                    if (status.IsOnline) break;
+                }
+
+                if (!status.IsOnline)
+                {
+                    await CheckOllamaStatusAsync();
+                    StatusText.Text = "⚠️ SpectraGravity AI Core did not respond on 127.0.0.1:8080 yet.";
+                    return;
+                }
+            }
+
+            string modelToLoad = GetSelectedAiModel();
+            if (IsMinimalSmall1BOnly && !SentinelAiRouter.IsFastSmallModelName(modelToLoad))
+            {
+                string? small = ResolveSmallModelForMinimalMode();
+                if (string.IsNullOrWhiteSpace(small))
+                {
+                    Info("Minimal Mode is set to '1B Model Only', and no small 0.5B–3B GGUF model was found on disk.");
+                    return;
+                }
+                modelToLoad = small;
+                PopulateAiModelCombo(modelToLoad);
+            }
+
+            bool useCpu = string.Equals(_aiCoordinator.Ollama.ComputeMode, "Cpu", StringComparison.OrdinalIgnoreCase) || !status.CudaAvailable;
+            string targetMem = useCpu ? "Normal System RAM (CPU)" : "GPU VRAM (CUDA)";
+            AiOllamaStatusText.Text = $"⏳ Loading {modelToLoad} into {targetMem}...";
+            AiOllamaStatusText.Foreground = (Brush)FindResource("Amber");
+            StatusText.Text = $"Loading '{modelToLoad}' into {targetMem}...";
+
+            bool ok = await _aiCoordinator.Ollama.LoadModelAsync(modelToLoad, _aiCoordinator.Ollama.EffectiveDefaultGpuLayers, 8192);
+            await CheckOllamaStatusAsync();
+            StatusText.Text = ok
+                ? $"🟢 Loaded '{modelToLoad}' into {targetMem}!"
+                : $"⚠️ Could not load '{modelToLoad}': {_aiCoordinator.Ollama.LastChatError}";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"⚠️ Model load/unload error: {ex.Message}";
+        }
+        finally
+        {
+            if (AiLoadUnloadModelButton != null)
+                AiLoadUnloadModelButton.IsEnabled = true;
+        }
+    }
+
     private void OnAiClearChatClick(object sender, RoutedEventArgs e)
     {
         AiChatMessages.Clear();
-        AiChatMessages.Add(new AiChatMessage("Spectra AI", "Chat history cleared. Ask any security questions or select a process / domain to investigate.", isUser: false));
+        AiChatMessages.Add(new AiChatMessage("Spectra AI", "Chat history cleared. Ask any security questions or select a process / domain to investigate.", isUser: false, isSyntheticBanner: true));
+    }
+
+    private void OnQuickPromptAboutProgram(object sender, RoutedEventArgs e)
+    {
+        SendAiChatMessage("Can you tell me more about this program and what it does?");
+    }
+
+    private void OnQuickPromptConnections(object sender, RoutedEventArgs e)
+    {
+        SendAiChatMessage("What active network connections, ports, and remote endpoints is this program using?");
+    }
+
+    private void OnQuickPromptStartup(object sender, RoutedEventArgs e)
+    {
+        SendAiChatMessage("Does this program start automatically with Windows startup?");
     }
 
     private void OnQuickPromptIsSafe(object sender, RoutedEventArgs e)
@@ -12350,83 +12801,297 @@ public partial class MainWindow : Window
         SendAiChatMessage(AiChatInputBox.Text);
     }
 
+    private CancellationTokenSource? _aiChatCts;
+
+    private void OnAiChatStopClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            _aiChatCts?.Cancel();
+            _ = _aiCoordinator.Ollama.AbortGenerationAsync();
+        }
+        catch { }
+    }
+
     private async void SendAiChatMessage(string question)
     {
         if (string.IsNullOrWhiteSpace(question)) return;
+        if (_aiChatCts != null) return; // Generation already active
 
         string trimmedQuestion = question.Trim();
         AiChatInputBox.Text = string.Empty;
 
         AiChatMessages.Add(new AiChatMessage("You", trimmedQuestion, isUser: true));
+        var assistantBubble = new AiChatMessage("Spectra AI", "⏳ Thinking...", isUser: false);
+        AiChatMessages.Add(assistantBubble);
         AiChatScrollViewer?.ScrollToEnd();
+
+        _aiChatCts = new CancellationTokenSource();
+        var ct = _aiChatCts.Token;
 
         AiChatSendButton.IsEnabled = false;
         AiChatInputBox.IsEnabled = false;
+        if (AiChatStopButton != null) AiChatStopButton.Visibility = Visibility.Visible;
         AiChatTypingIndicator.Visibility = Visibility.Visible;
 
         try
         {
-            string answer = await GenerateAiAnswerAsync(trimmedQuestion);
-            AiChatMessages.Add(new AiChatMessage("Spectra AI", answer, isUser: false));
+            await PopulateStreamingAiAnswerAsync(trimmedQuestion, assistantBubble, ct);
             AiChatScrollViewer?.ScrollToEnd();
+        }
+        catch (OperationCanceledException)
+        {
+            if (string.IsNullOrWhiteSpace(assistantBubble.MessageText) || assistantBubble.MessageText.StartsWith('⏳') || assistantBubble.MessageText.StartsWith("🚀", StringComparison.Ordinal))
+            {
+                assistantBubble.MessageText = "⏹ Generation stopped.";
+            }
+            assistantBubble.EngineBadgeText = "⏹ Stopped by user";
         }
         catch (Exception ex)
         {
-            AiChatMessages.Add(new AiChatMessage("Spectra AI", $"Error generating response: {ex.Message}", isUser: false));
+            assistantBubble.MessageText = $"Error generating response: {ex.Message}";
         }
         finally
         {
+            _aiChatCts?.Dispose();
+            _aiChatCts = null;
             AiChatTypingIndicator.Visibility = Visibility.Collapsed;
+            if (AiChatStopButton != null) AiChatStopButton.Visibility = Visibility.Collapsed;
             AiChatSendButton.IsEnabled = true;
             AiChatInputBox.IsEnabled = true;
             AiChatInputBox.Focus();
         }
     }
 
-    private async Task<string> GenerateAiAnswerAsync(string question)
+    private async Task PopulateStreamingAiAnswerAsync(string question, AiChatMessage assistantBubble, CancellationToken ct)
     {
+        var liveCtx = BuildLiveSpectraAiTargetContext();
+
+        if (!IsMinimalAiModelLoadingAllowed)
+        {
+            assistantBubble.MessageText = SpectraAiDeterministicAdvisor.AnswerQuestion(question, liveCtx);
+            assistantBubble.EngineBadgeText = "⚙️ Offline Telemetry Engine • Minimal Mode (0 MB VRAM Lock active — turn Minimal Mode OFF or select '1B Model Only' for neural GGUF chat)";
+            return;
+        }
+
+        string? fallbackReason = null;
+
         try
         {
-            bool ready = IsMinimalAiModelLoadingAllowed && await _aiCoordinator.Ollama.IsAvailableAsync();
-            if (ready)
-            {
-                string systemPrompt = BuildAiSystemPrompt();
-                var history = AiChatMessages
-                    .TakeLast(6)
-                    .Select(m => (m.IsUser ? "user" : "assistant", m.MessageText))
-                    .ToList();
+            var status = await _aiCoordinator.Ollama.GetStatusAsync(ct);
 
+            // Auto-launch SpectraGravity unobtrusively in background if bundled and currently offline
+            if (!status.IsOnline && OllamaClient.FindSpectraGravityExecutablePath() != null)
+            {
+                if (OllamaClient.TryLaunchSpectraGravityApp(out _, startMinimized: true))
+                {
+                    assistantBubble.MessageText = "🚀 Starting SpectraGravity AI Core in background...";
+                    for (int i = 0; i < 14; i++)
+                    {
+                        await Task.Delay(500, ct);
+                        status = await _aiCoordinator.Ollama.GetStatusAsync(ct);
+                        if (status.IsOnline)
+                            break;
+                    }
+                    _ = CheckOllamaStatusAsync();
+                }
+            }
+
+            if (status.IsOnline)
+            {
                 string? modelOverride = GetSelectedAiModel();
                 if (IsMinimalSmall1BOnly && !SentinelAiRouter.IsFastSmallModelName(modelOverride))
                 {
                     modelOverride = ResolveSmallModelForMinimalMode();
                 }
 
-                if (!IsMinimalSmall1BOnly || SentinelAiRouter.IsFastSmallModelName(modelOverride))
+                if (IsMinimalSmall1BOnly && !SentinelAiRouter.IsFastSmallModelName(modelOverride))
                 {
-                    string? llmAnswer = await _aiCoordinator.Ollama.AskQuestionAsync(systemPrompt, history, modelOverride);
-                    _ = CheckOllamaStatusAsync();
-                    if (!string.IsNullOrWhiteSpace(llmAnswer))
+                    fallbackReason = "Minimal Mode is set to 1B Model Only, and no small 0.5B–3B GGUF model was found on disk";
+                }
+                else
+                {
+                    string systemPrompt = BuildAiSystemPrompt(liveCtx);
+                    var history = AiChatMessages
+                        .Where(m => !m.IsSyntheticBanner && !ReferenceEquals(m, assistantBubble))
+                        .TakeLast(8)
+                        .Select(m => (m.IsUser ? "user" : "assistant", m.MessageText))
+                        .ToList();
+
+                    bool useCpu = string.Equals(_aiCoordinator.Ollama.ComputeMode, "Cpu", StringComparison.OrdinalIgnoreCase) || !status.CudaAvailable;
+                    string memLabel = useCpu ? "CPU System RAM" : "GPU VRAM";
+                    if (!status.IsLoaded || !string.Equals(status.ModelName, modelOverride, StringComparison.OrdinalIgnoreCase))
                     {
-                        return llmAnswer.Trim();
+                        assistantBubble.MessageText = $"⏳ Loading {modelOverride} into {memLabel}...";
                     }
+
+                    var streamed = new StringBuilder();
+                    int uiUpdateCounter = 0;
+
+                    await foreach (var piece in _aiCoordinator.Ollama.AskQuestionStreamAsync(systemPrompt, history, modelOverride, ct))
+                    {
+                        streamed.Append(piece);
+                        uiUpdateCounter++;
+                        if (uiUpdateCounter == 1 || uiUpdateCounter % 2 == 0)
+                        {
+                            assistantBubble.MessageText = streamed.ToString().TrimStart();
+                            AiChatScrollViewer?.ScrollToEnd();
+                        }
+                    }
+
+                    _ = CheckOllamaStatusAsync();
+
+                    string finalText = streamed.ToString().Trim();
+                    if (!string.IsNullOrWhiteSpace(finalText))
+                    {
+                        assistantBubble.MessageText = finalText;
+                        string usedModel = !string.IsNullOrWhiteSpace(_aiCoordinator.Ollama.LastModelUsed)
+                            ? _aiCoordinator.Ollama.LastModelUsed
+                            : (modelOverride ?? _aiCoordinator.Ollama.DefaultModel);
+                        string tpsPart = _aiCoordinator.Ollama.LastTokensPerSecond > 0
+                            ? $" • {_aiCoordinator.Ollama.LastTokensPerSecond:F1} tok/s"
+                            : string.Empty;
+                        assistantBubble.EngineBadgeText = $"🧠 {usedModel} • {memLabel}{tpsPart}";
+                        return;
+                    }
+
+                    fallbackReason = !string.IsNullOrWhiteSpace(_aiCoordinator.Ollama.LastChatError)
+                        ? _aiCoordinator.Ollama.LastChatError
+                        : "No GGUF model loaded in SpectraGravity";
                 }
             }
+            else
+            {
+                fallbackReason = "SpectraGravity AI Core offline — click '🚀 Launch SpectraGravity' above for full neural GGUF answers";
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
             RotatingFileLogger.LogWarn($"SpectraGravity AI Core chat failed: {ex.Message}");
+            fallbackReason = $"SpectraGravity unavailable ({ex.Message})";
         }
 
-        return GenerateDeterministicSecurityAnswer(question);
+        assistantBubble.MessageText = SpectraAiDeterministicAdvisor.AnswerQuestion(question, liveCtx);
+        assistantBubble.EngineBadgeText = $"⚙️ Offline Telemetry Engine • {fallbackReason}";
     }
 
-    private string BuildAiSystemPrompt()
+    private SpectraAiTargetContext BuildLiveSpectraAiTargetContext()
     {
+        var report = _currentAiReport;
+        string? exePath = report?.Evidence?.ExecutablePath ?? _aiSelectedPath;
+
+        string? fileDesc = null;
+        string? prodName = null;
+        string? compName = null;
+        string? fileVer = null;
+        string? fileSizeFmt = null;
+
+        if (!string.IsNullOrWhiteSpace(exePath) && File.Exists(exePath))
+        {
+            try
+            {
+                var fvi = FileVersionInfo.GetVersionInfo(exePath);
+                fileDesc = string.IsNullOrWhiteSpace(fvi.FileDescription) ? null : fvi.FileDescription.Trim();
+                prodName = string.IsNullOrWhiteSpace(fvi.ProductName) ? null : fvi.ProductName.Trim();
+                compName = string.IsNullOrWhiteSpace(fvi.CompanyName) ? null : fvi.CompanyName.Trim();
+                fileVer = string.IsNullOrWhiteSpace(fvi.FileVersion) ? null : fvi.FileVersion.Trim();
+                long len = new FileInfo(exePath).Length;
+                fileSizeFmt = len >= 1024 * 1024
+                    ? $"{len / (1024.0 * 1024.0):F2} MB"
+                    : $"{Math.Max(1.0, len / 1024.0):F0} KB";
+            }
+            catch { }
+        }
+
+        string? targetName = !string.IsNullOrWhiteSpace(report?.ProcessName)
+            ? report.ProcessName
+            : (!string.IsNullOrWhiteSpace(exePath) ? Path.GetFileName(exePath) : null);
+
+        ProgramRow? matchingProg = null;
+        if (!string.IsNullOrWhiteSpace(exePath))
+        {
+            matchingProg = Programs.FirstOrDefault(p => string.Equals(p.Path, exePath, StringComparison.OrdinalIgnoreCase));
+        }
+        if (matchingProg == null && !string.IsNullOrWhiteSpace(targetName))
+        {
+            matchingProg = Programs.FirstOrDefault(p => string.Equals(p.Name, targetName, StringComparison.OrdinalIgnoreCase));
+        }
+
+        var matchingConns = Rows
+            .Where(r => (!string.IsNullOrWhiteSpace(exePath) && string.Equals(r.Path, exePath, StringComparison.OrdinalIgnoreCase)) ||
+                        (!string.IsNullOrWhiteSpace(targetName) && string.Equals(r.Program, targetName, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+
+        int estCount = matchingProg?.Established ?? matchingConns.Count(c => c.StateValue == ConnectionState.Established);
+        int listenCount = matchingProg?.Listening ?? matchingConns.Count(c => c.StateValue == ConnectionState.Listen);
+        int udpCount = matchingProg?.UdpEndpoints ?? matchingConns.Count(c => c.Protocol == "UDP");
+
+        var remoteSamples = matchingConns
+            .Where(c => !string.IsNullOrWhiteSpace(c.Remote) && c.Remote != "*" && !c.Remote.StartsWith("0.0.0.0", StringComparison.Ordinal) && !c.Remote.StartsWith("[::]", StringComparison.Ordinal))
+            .Select(c => !string.IsNullOrWhiteSpace(c.Host) ? $"{c.Host} ({c.Remote})" : c.Remote)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(6)
+            .ToList();
+
+        var startupMatches = new List<string>();
+        if (!string.IsNullOrWhiteSpace(exePath) || !string.IsNullOrWhiteSpace(targetName))
+        {
+            foreach (var st in StartupItems)
+            {
+                if ((!string.IsNullOrWhiteSpace(exePath) && string.Equals(st.ExecutablePath, exePath, StringComparison.OrdinalIgnoreCase)) ||
+                    (!string.IsNullOrWhiteSpace(targetName) && !string.IsNullOrWhiteSpace(st.ExecutablePath) &&
+                     string.Equals(Path.GetFileName(st.ExecutablePath), targetName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    startupMatches.Add($"{st.Name} ({st.Location}{(st.IsDisabled ? ", Disabled" : ", Enabled")})");
+                }
+            }
+        }
+
+        string? firewallDecision = matchingProg?.Verdict;
+        if (string.IsNullOrWhiteSpace(firewallDecision) && !string.IsNullOrWhiteSpace(exePath))
+        {
+            var rule = _rules.Find(exePath);
+            if (rule != null)
+            {
+                firewallDecision = rule.Action == RuleAction.Block ? "BLOCKED" : "Allowed";
+            }
+        }
+
+        int totalEst = Rows.Count(r => r.StateValue == ConnectionState.Established);
+        int unverifiedCount = Programs.Count(p => p.IsNew);
+
+        return new SpectraAiTargetContext(
+            Report: report,
+            SelectedExecutablePath: exePath,
+            FileDescription: fileDesc,
+            ProductName: prodName,
+            CompanyName: compName,
+            FileVersion: fileVer,
+            FileSizeFormatted: fileSizeFmt,
+            FirewallDecision: firewallDecision,
+            ActiveEstablishedCount: estCount,
+            ActiveListeningCount: listenCount,
+            ActiveUdpCount: udpCount,
+            SampleRemoteEndpoints: remoteSamples,
+            MatchingStartupEntries: startupMatches,
+            TotalTrackedPrograms: Programs.Count,
+            TotalEstablishedConnections: totalEst,
+            UnverifiedProgramsCount: unverifiedCount,
+            DnsSinkholeActive: _sink.IsRunning,
+            StrictModeActive: StrictActive);
+    }
+
+    private string BuildAiSystemPrompt(SpectraAiTargetContext? liveCtx = null)
+    {
+        liveCtx ??= BuildLiveSpectraAiTargetContext();
         var sb = new StringBuilder();
-        sb.AppendLine("You are Spectra AI, an elite cybersecurity and network traffic analysis assistant integrated into SpectraNetworkManager.");
-        sb.AppendLine("Provide clear, authoritative, concise, and actionable advice to the user about Windows network security, firewall rules, and process behavior.");
-        sb.AppendLine("Format your response cleanly in readable text or markdown.");
+        sb.AppendLine("You are Spectra AI, an elite cybersecurity and Windows network forensics assistant integrated into SpectraNetworkManager.");
+        sb.AppendLine("Answer the user's specific question directly, clearly, and conversationally using the real-time telemetry below.");
+        sb.AppendLine("Do not repeat a generic template — tailor your explanation directly to what the user asked.");
 
         string personaDirective = PromptSanitizer.GetPersonaDirective(
             _appSettings.Settings.AiPromptPersona,
@@ -12439,6 +13104,12 @@ public partial class MainWindow : Window
             sb.AppendLine(personaDirective);
         }
 
+        sb.AppendLine();
+        sb.AppendLine("LIVE SYSTEM POSTURE:");
+        sb.AppendLine($"- Tracked Programs: {liveCtx.TotalTrackedPrograms} ({liveCtx.UnverifiedProgramsCount} unverified NEW programs)");
+        sb.AppendLine($"- Total Active Established Connections: {liveCtx.TotalEstablishedConnections}");
+        sb.AppendLine($"- DNS Sinkhole Running: {liveCtx.DnsSinkholeActive} | Strict Lockdown Mode: {liveCtx.StrictModeActive}");
+
         if (_currentAiReport != null)
         {
             var r = _currentAiReport;
@@ -12448,8 +13119,17 @@ public partial class MainWindow : Window
             bool isTargetSigned = r.Evidence?.SignatureStatus == SignatureStatus.Valid;
             bool isTargetOs = r.Evidence?.IsOsBinary == true;
             sb.AppendLine($"- Executable Path: {r.Evidence?.ExecutablePath ?? "N/A"}");
-            sb.AppendLine($"- Publisher: {r.Evidence?.Publisher ?? "Unsigned"} (Signed: {isTargetSigned})");
-            sb.AppendLine($"- System Binary: {isTargetOs}");
+            if (!string.IsNullOrWhiteSpace(liveCtx.FileDescription))
+                sb.AppendLine($"- PE File Description: {liveCtx.FileDescription}");
+            if (!string.IsNullOrWhiteSpace(liveCtx.ProductName))
+                sb.AppendLine($"- PE Product Name: {liveCtx.ProductName} (Version: {liveCtx.FileVersion ?? "N/A"}, Size: {liveCtx.FileSizeFormatted ?? "N/A"})");
+            sb.AppendLine($"- Publisher: {r.Evidence?.Publisher ?? liveCtx.CompanyName ?? "Unsigned"} (Signed: {isTargetSigned}, System Binary: {isTargetOs})");
+            sb.AppendLine($"- Current Firewall Decision: {liveCtx.FirewallDecision ?? "No permanent rule yet"}");
+            sb.AppendLine($"- Live Sockets Now: {liveCtx.ActiveEstablishedCount} established, {liveCtx.ActiveListeningCount} listening, {liveCtx.ActiveUdpCount} UDP");
+            if (liveCtx.SampleRemoteEndpoints is { Count: > 0 })
+                sb.AppendLine($"- Active Remote Endpoints: {string.Join(", ", liveCtx.SampleRemoteEndpoints)}");
+            if (liveCtx.MatchingStartupEntries is { Count: > 0 })
+                sb.AppendLine($"- Windows Startup Registration: {string.Join("; ", liveCtx.MatchingStartupEntries)}");
             sb.AppendLine($"- Verdict: {r.Verdict} (Risk Score: {r.RiskScore}/100)");
             sb.AppendLine($"- Summary: {r.ExecutiveSummary}");
             if (r.KeyFindings.Count > 0)
@@ -12460,115 +13140,6 @@ public partial class MainWindow : Window
         }
 
         return sb.ToString();
-    }
-
-    private string GenerateDeterministicSecurityAnswer(string question)
-    {
-        var report = _currentAiReport;
-        string qLower = question.ToLowerInvariant();
-
-        if (report == null)
-        {
-            return "I am currently in general assistant mode with no active investigation report loaded. " +
-                   "You can select any active connection, startup entry, or program and click 'Investigate with Spectra AI' " +
-                   "to inspect its network behavior, digital signature, and security verdict.\n\n" +
-                   "💡 General Security Tip: Use 'Strict Mode' when on public Wi-Fi to auto-block unknown inbound and outbound connections until verified.";
-        }
-
-        string name = report.ProcessName;
-        string path = report.Evidence?.ExecutablePath ?? "Unknown path";
-        string publisher = report.Evidence?.Publisher ?? "Unsigned / Unknown publisher";
-        bool isSigned = report.Evidence?.SignatureStatus == SignatureStatus.Valid;
-        bool isSystem = report.Evidence?.IsOsBinary == true;
-        int risk = report.RiskScore;
-        var verdict = report.Verdict;
-        string recommendation = report.FormatActionRecommendation();
-        string findings = report.KeyFindings.Count > 0 ? string.Join("; ", report.KeyFindings) : "Standard telemetry profile";
-        string caps = report.IdentifiedCapabilities.Count > 0 ? string.Join(", ", report.IdentifiedCapabilities) : "None specifically flagged";
-
-        if (qLower.Contains("safe") || qLower.Contains("malicious") || qLower.Contains("threat") || qLower.Contains("virus") || qLower.Contains("danger"))
-        {
-            string assessment = verdict switch
-            {
-                ThreatVerdict.Safe => $"✅ **{name} is assessed as SAFE** (Risk Score: {risk}/100).",
-                ThreatVerdict.LowRisk => $"🟢 **{name} is LOW RISK** (Risk Score: {risk}/100). Normal software behavior detected.",
-                ThreatVerdict.Suspicious => $"⚠️ **{name} is SUSPICIOUS** (Risk Score: {risk}/100). Unusual attributes or location detected.",
-                ThreatVerdict.Malicious => $"🚨 **{name} is flagged as MALICIOUS** (Risk Score: {risk}/100). Immediate action recommended.",
-                _ => $"ℹ️ **{name} has an Unknown threat assessment** (Risk Score: {risk}/100)."
-            };
-
-            string sigInfo = isSigned
-                ? $"It is digitally signed by **{publisher}**."
-                : "⚠️ The executable is **unsigned**, meaning its origin and integrity cannot be cryptographically verified.";
-
-            string locInfo = isSystem
-                ? "It is running from a protected Windows system directory (`System32`)."
-                : $"It is located at `{path}`.";
-
-            return $"{assessment}\n\n" +
-                   $"- **Digital Identity:** {sigInfo}\n" +
-                   $"- **Location:** {locInfo}\n" +
-                   $"- **Identified Telemetry:** {findings}\n" +
-                   $"- **Action Advice:** {recommendation}\n\n" +
-                   (isSigned && risk < 25 ? "You can safely allow this program." : "If you did not initiate this network activity, consider blocking it or quarantining it.");
-        }
-
-        if (qLower.Contains("network") || qLower.Contains("internet") || qLower.Contains("connect") || qLower.Contains("port") || qLower.Contains("why") || qLower.Contains("traffic"))
-        {
-            string capList = report.IdentifiedCapabilities.Count > 0
-                ? string.Join(", ", report.IdentifiedCapabilities)
-                : "basic outbound communications";
-
-            return $"🌐 **Network Activity Analysis for {name}**:\n\n" +
-                   $"- **Detected Capabilities:** {capList}\n" +
-                   $"- **Findings:** {findings}\n" +
-                   $"- **Target Executable:** `{path}`\n\n" +
-                   "Programs typically initiate outbound network connections for:\n" +
-                   "1. Software update checks and version manifests.\n" +
-                   "2. Cloud synchronization, telemetry diagnostics, or license validation.\n" +
-                   "3. API communication or media streaming.\n\n" +
-                   (risk > 50 ? "⚠️ This application exhibits telemetry traits that warrant caution. If unexpected, block its outbound network access in Windows Firewall." : $"The observed telemetry matches expected behavior for software signed by {publisher}.");
-        }
-
-        if (qLower.Contains("block") || qLower.Contains("break") || qLower.Contains("firewall") || qLower.Contains("quarantine") || qLower.Contains("consequence"))
-        {
-            return $"🚫 **Firewall Blocking Impact for {name}**:\n\n" +
-                   $"If you click **'Block Program in Firewall'**:\n" +
-                   $"- Inbound and outbound socket traffic for `{name}` will be intercepted and dropped at the Windows Filtering Platform (WFP) kernel level.\n" +
-                   $"- Local offline features of the software will continue to function normally, but online synchronization, updates, and telemetry will cease.\n" +
-                   $"- If this is an updater or telemetry agent (such as EdgeUpdate or GoogleCrashHandler), blocking it is harmless and prevents phone-home activity.\n\n" +
-                   "🛡️ **5-Stage Quarantine Alternative:**\n" +
-                   "If you suspect this program is persistent malware or adware, use **5-Stage Quarantine** from the action buttons above. That terminates its active processes, applies an Image File Execution Options (IFEO) debugger block, disables its Windows Service and startup entries, and blocks all network sockets.";
-        }
-
-        if (qLower.Contains("publisher") || qLower.Contains("signer") || qLower.Contains("cert") || qLower.Contains("sign") || qLower.Contains("who"))
-        {
-            string signStatus = isSigned
-                ? $"✅ The binary possesses a valid Authenticode signature from **{publisher}**."
-                : "❌ The executable is **unsigned** (no digital signature found on disk).";
-
-            return $"🔍 **Publisher & Certificate Profile**:\n\n" +
-                   $"- **Subject / Publisher:** {publisher}\n" +
-                   $"- **Signature Status:** {signStatus}\n" +
-                   $"- **Path:** `{path}`\n" +
-                   $"- **System File:** {(isSystem ? "Yes (Protected Windows component)" : "No (Third-party application)")}\n" +
-                   $"- **SHA-256 Hash:** `{(report.Evidence?.Sha256 ?? "Calculated on demand")}`\n\n" +
-                   (isSigned
-                       ? "A valid digital signature verifies that the binary was created by the publisher and has not been altered or infected by malware since signing."
-                       : "⚠️ Unsigned binaries should be treated with caution unless they originate from open-source or internal tools you compiled yourself.");
-        }
-
-        // Default conversational summary
-        return $"📋 **Investigation Summary for {name}**:\n\n" +
-               $"- **Threat Verdict:** {verdict} (Risk: {risk}/100)\n" +
-               $"- **Publisher:** {publisher}\n" +
-               $"- **Summary:** {report.ExecutiveSummary}\n" +
-               $"- **Recommendation:** {recommendation}\n\n" +
-               "Feel free to ask:\n" +
-               "• *Is this safe?*\n" +
-               "• *Why network access?*\n" +
-               "• *Safe to block?*\n" +
-               "• *Explain publisher*";
     }
 
     private void OnContextMenuInvestigateAi(object sender, RoutedEventArgs e)

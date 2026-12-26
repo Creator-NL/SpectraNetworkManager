@@ -106,6 +106,8 @@ function renderPresets() {
 let activeModelPath = "";
 let standbyModelPath = "";
 let isStandbyState = false;
+let hostCudaAvailable = true;
+let selectedComputeMode = "Auto";
 
 function matchesModelPath(cleanPath, fileName, targetPath) {
   if (!targetPath) return false;
@@ -151,10 +153,34 @@ function renderLocalModels() {
   });
 }
 
+function onComputeModeChanged(mode) {
+  selectedComputeMode = mode || "Auto";
+  updateComputeBadge();
+  console.log(`UE_SET_COMPUTE_MODE:${selectedComputeMode}`);
+  const targetDesc = (selectedComputeMode === "Cpu" || !hostCudaAvailable) ? "SYSTEM RAM (CPU)" : "GPU VRAM (CUDA)";
+  addLog('SYS', `Memory target set to ${selectedComputeMode} (${targetDesc})`);
+}
+
+function updateComputeBadge() {
+  const badge = document.getElementById('computeBadge');
+  const sel = document.getElementById('computeModeSelect');
+  if (sel && sel.value !== selectedComputeMode) {
+    sel.value = selectedComputeMode;
+  }
+  if (!badge) return;
+  if (selectedComputeMode === 'Cpu' || !hostCudaAvailable) {
+    badge.textContent = hostCudaAvailable ? 'CPU RAM (FORCED)' : 'CPU RAM (NO CUDA GPU)';
+  } else {
+    badge.textContent = selectedComputeMode === 'Gpu' ? 'GPU VRAM (CUDA)' : 'AUTO (CUDA GPU)';
+  }
+}
+
 function loadModel(path) {
-  console.log(`UE_LOAD_MODEL:${path}`);
-  addLog('SYS', `Requesting model load: ${path}`);
-  flash(`⚡ LOADING MODEL INTO VRAM...`);
+  const useCpu = (selectedComputeMode === 'Cpu' || !hostCudaAvailable);
+  const targetText = useCpu ? 'SYSTEM RAM (CPU)' : 'GPU VRAM';
+  console.log(`UE_LOAD_MODEL:${selectedComputeMode}|${path}`);
+  addLog('SYS', `Requesting model load (${targetText}): ${path}`);
+  flash(`⚡ LOADING MODEL INTO ${targetText}...`);
 }
 
 function editModel(filename) {
@@ -324,6 +350,16 @@ window.updateFromUE = function(jsonData) {
     activeModelPath = d.activeModel || "";
     isStandbyState = !!d.isStandby;
     standbyModelPath = d.standbyModel || "";
+    if (typeof d.cudaAvailable === 'boolean') {
+      hostCudaAvailable = d.cudaAvailable;
+    }
+    if (d.computeMode) {
+      selectedComputeMode = d.computeMode;
+    }
+    updateComputeBadge();
+    if (d.lastError) {
+      addLog('ERROR', d.lastError, 'err');
+    }
 
     // Update local models list
     if (d.localModels) {

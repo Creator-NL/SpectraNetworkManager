@@ -192,13 +192,11 @@ try {
     Remove-Item $bhIn, $bhOut, $bhErrFile -Force -ErrorAction SilentlyContinue
 }
 
-# Package and copy Browser Guard extension to publish folder
+# Package Browser Guard extension cleanly into dist/ (keeping root source folder clean) and copy to publish folder
 if (Test-Path "extensions/spectra-browser-guard") {
-    $extFiles = Get-ChildItem "extensions/spectra-browser-guard" -File | Where-Object { $_.Extension -ne '.xpi' -and $_.Extension -ne '.zip' }
-    Compress-Archive -Path $extFiles.FullName -DestinationPath "extensions/spectra-browser-guard/spectra-browser-guard.zip" -Force
-    # Keep the official signed XPI if present; only copy unsigned zip if no XPI exists
-    if (-not (Test-Path "extensions/spectra-browser-guard/spectra-browser-guard.xpi")) {
-        Copy-Item "extensions/spectra-browser-guard/spectra-browser-guard.zip" "extensions/spectra-browser-guard/spectra-browser-guard.xpi" -Force
+    $amoPackScript = "extensions/spectra-browser-guard/scripts/build-amo-zip.ps1"
+    if (Test-Path $amoPackScript) {
+        & $amoPackScript
     }
     Copy-Item -Recurse -Force "extensions/spectra-browser-guard" "publish/app/extensions/spectra-browser-guard"
 }

@@ -41,6 +41,9 @@ public class AISettings
     [JsonPropertyName("gpuLayers")]
     public int GpuLayers { get; set; } = 99;
 
+    [JsonPropertyName("computeMode")]
+    public string ComputeMode { get; set; } = "Auto"; // "Auto", "Cpu", "Gpu"
+
     [JsonPropertyName("modelPath")]
     public string ModelPath { get; set; } = "";
 

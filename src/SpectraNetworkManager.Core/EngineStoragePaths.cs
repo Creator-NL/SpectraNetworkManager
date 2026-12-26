@@ -71,6 +71,30 @@ public static class EngineStoragePaths
     public static string AiInvestigationsPath => GetMigratedPath("ai-investigations.db");
     public static string SentinelSettingsPath => GetMigratedPath("sentinel-settings.json");
     public static string BehaviorBaselinePath => GetMigratedPath("behavior-baseline.db");
+    public static string ControlledInstallsDirectory
+    {
+        get
+        {
+            string dir = Path.Combine(BaseDirectory, "controlled-installs");
+            if (!Directory.Exists(dir))
+            {
+                try { Directory.CreateDirectory(dir); } catch { }
+            }
+            return dir;
+        }
+    }
+    public static string BrowserSessionsDirectory
+    {
+        get
+        {
+            string dir = Path.Combine(BaseDirectory, "browser-sessions");
+            if (!Directory.Exists(dir))
+            {
+                try { Directory.CreateDirectory(dir); } catch { }
+            }
+            return dir;
+        }
+    }
     public static string LogsDirectory
     {
         get

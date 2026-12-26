@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 
@@ -16,7 +17,9 @@ public sealed record SpectraGravityStatus(
     string OffloadedLayers = "",
     int ContextLength = 8192,
     bool DynamicVram = true,
-    int IdleTimeoutMinutes = 5);
+    int IdleTimeoutMinutes = 5,
+    bool CudaAvailable = true,
+    string LastError = "");
 
 public sealed record SpectraGravityModelInfo(
     string Name,
@@ -39,6 +42,20 @@ public sealed class OllamaClient
 
     private string _endpointUrl = "http://127.0.0.1:8080";
     private string _defaultModel = "Qwen2.5-14B-Instruct-Q6_K.gguf";
+    private string _computeMode = "Auto";
+
+    public string ComputeMode
+    {
+        get => _computeMode;
+        set => _computeMode = string.IsNullOrWhiteSpace(value) ? "Auto" : value.Trim();
+    }
+
+    public int EffectiveDefaultGpuLayers =>
+        string.Equals(_computeMode, "Cpu", StringComparison.OrdinalIgnoreCase) ? 0 : 99;
+
+    public string LastChatError { get; private set; } = string.Empty;
+    public string LastModelUsed { get; private set; } = string.Empty;
+    public double LastTokensPerSecond { get; private set; }
 
     public string EndpointUrl
     {
@@ -115,6 +132,10 @@ public sealed class OllamaClient
             int ctxLen = root.TryGetProperty("contextLength", out var cl) && cl.TryGetInt32(out int clVal) ? clVal : 8192;
             bool dynVram = !root.TryGetProperty("dynamicVram", out var dv) || dv.ValueKind == JsonValueKind.True;
             int idleMin = root.TryGetProperty("idleTimeoutMinutes", out var itm) && itm.TryGetInt32(out int itmVal) ? itmVal : 5;
+            bool cudaAvail = root.TryGetProperty("cudaAvailable", out var ca)
+                ? ca.ValueKind == JsonValueKind.True
+                : !engineMode.Contains("CPU", StringComparison.OrdinalIgnoreCase);
+            string lastErr = root.TryGetProperty("lastError", out var le) ? le.GetString() ?? "" : "";
 
             return new SpectraGravityStatus(
                 IsOnline: true,
@@ -128,7 +149,9 @@ public sealed class OllamaClient
                 OffloadedLayers: offloaded,
                 ContextLength: ctxLen,
                 DynamicVram: dynVram,
-                IdleTimeoutMinutes: idleMin);
+                IdleTimeoutMinutes: idleMin,
+                CudaAvailable: cudaAvail,
+                LastError: lastErr);
         }
         catch
         {
@@ -256,11 +279,16 @@ public sealed class OllamaClient
         if (!File.Exists(resolvedPath))
             return false;
 
+        int effectiveGpuLayers = string.Equals(_computeMode, "Cpu", StringComparison.OrdinalIgnoreCase)
+            ? 0
+            : gpuLayers;
+
         var payload = new
         {
             modelPath = resolvedPath,
-            gpuLayers = gpuLayers,
-            contextLength = contextLength
+            gpuLayers = effectiveGpuLayers,
+            contextLength = contextLength,
+            computeMode = _computeMode
         };
 
         string requestJson = JsonSerializer.Serialize(payload);
@@ -272,12 +300,47 @@ public sealed class OllamaClient
             if (resp.IsSuccessStatusCode)
             {
                 DefaultModel = Path.GetFileName(resolvedPath);
+                LastChatError = string.Empty;
                 return true;
             }
+
+            string errBody = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            LastChatError = $"Model load failed ({(int)resp.StatusCode}): {errBody}";
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LastChatError = $"Model load request failed: {ex.Message}";
+        }
 
         return false;
+    }
+
+    public async Task<bool> UnloadModelAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            using var content = new StringContent("{}", Encoding.UTF8, "application/json");
+            using var resp = await Http.PostAsync($"{EndpointUrl}/api/spectra/models/unload", content, ct).ConfigureAwait(false);
+            return resp.IsSuccessStatusCode;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public async Task<bool> AbortGenerationAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            using var content = new StringContent("{}", Encoding.UTF8, "application/json");
+            using var resp = await Http.PostAsync($"{EndpointUrl}/api/spectra/abort", content, ct).ConfigureAwait(false);
+            return resp.IsSuccessStatusCode;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public async Task<bool> ConfigureDynamicVramAsync(bool enabled, int timeoutMinutes, CancellationToken ct = default)
@@ -336,7 +399,7 @@ public sealed class OllamaClient
 
         if (chosen != null)
         {
-            await LoadModelAsync(chosen.Path, 99, 8192, ct).ConfigureAwait(false);
+            await LoadModelAsync(chosen.Path, EffectiveDefaultGpuLayers, 8192, ct).ConfigureAwait(false);
         }
     }
 
@@ -346,12 +409,16 @@ public sealed class OllamaClient
         string? modelOverride = null,
         CancellationToken ct = default)
     {
-        await EnsureModelReadyAsync(modelOverride, ct).ConfigureAwait(false);
+        LastChatError = string.Empty;
+        string targetModel = !string.IsNullOrWhiteSpace(modelOverride) ? NormalizeModelName(modelOverride) : DefaultModel;
+        await EnsureModelReadyAsync(targetModel, ct).ConfigureAwait(false);
 
         bool expectJson = systemPrompt.Contains("JSON", StringComparison.OrdinalIgnoreCase);
 
         var payload = new
         {
+            model = targetModel,
+            computeMode = _computeMode,
             messages = new[]
             {
                 new { role = "system", content = systemPrompt },
@@ -370,11 +437,23 @@ public sealed class OllamaClient
         {
             using var resp = await Http.PostAsync($"{EndpointUrl}/api/spectra/chat", content, ct).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
+            {
+                LastChatError = $"SpectraGravity HTTP {(int)resp.StatusCode}";
                 return null;
+            }
 
             string responseJson = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(responseJson);
             string? text = null;
+
+            if (doc.RootElement.TryGetProperty("model", out var modelProp))
+            {
+                LastModelUsed = modelProp.GetString() ?? targetModel;
+            }
+            if (doc.RootElement.TryGetProperty("tokensPerSecond", out var tpsProp) && tpsProp.TryGetDouble(out double tpsVal))
+            {
+                LastTokensPerSecond = tpsVal;
+            }
 
             if (doc.RootElement.TryGetProperty("content", out var contentProp))
             {
@@ -387,14 +466,17 @@ public sealed class OllamaClient
             }
 
             if (!string.IsNullOrWhiteSpace(text) &&
-                !text.StartsWith("[SpectraGravity] No AI model is currently loaded", StringComparison.OrdinalIgnoreCase))
+                !text.StartsWith("[SpectraGravity] No AI model is currently loaded", StringComparison.OrdinalIgnoreCase) &&
+                !text.StartsWith("[SpectraEngine Error]:", StringComparison.OrdinalIgnoreCase))
             {
                 return text;
             }
+
+            LastChatError = string.IsNullOrWhiteSpace(text) ? "Empty AI response" : text;
         }
-        catch
+        catch (Exception ex)
         {
-            // Timeout or connection error
+            LastChatError = ex.Message;
             return null;
         }
 
@@ -407,7 +489,9 @@ public sealed class OllamaClient
         string? modelOverride = null,
         CancellationToken ct = default)
     {
-        await EnsureModelReadyAsync(modelOverride, ct).ConfigureAwait(false);
+        LastChatError = string.Empty;
+        string targetModel = !string.IsNullOrWhiteSpace(modelOverride) ? NormalizeModelName(modelOverride) : DefaultModel;
+        await EnsureModelReadyAsync(targetModel, ct).ConfigureAwait(false);
 
         var messagesList = new List<object>
         {
@@ -421,6 +505,8 @@ public sealed class OllamaClient
 
         var payload = new
         {
+            model = targetModel,
+            computeMode = _computeMode,
             messages = messagesList,
             temperature = 0.35,
             maxTokens = 1024,
@@ -435,11 +521,23 @@ public sealed class OllamaClient
         {
             using var resp = await Http.PostAsync($"{EndpointUrl}/api/spectra/chat", content, ct).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
+            {
+                LastChatError = $"SpectraGravity HTTP {(int)resp.StatusCode}";
                 return null;
+            }
 
             string responseJson = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(responseJson);
             string? reply = null;
+
+            if (doc.RootElement.TryGetProperty("model", out var modelProp))
+            {
+                LastModelUsed = modelProp.GetString() ?? targetModel;
+            }
+            if (doc.RootElement.TryGetProperty("tokensPerSecond", out var tpsProp) && tpsProp.TryGetDouble(out double tpsVal))
+            {
+                LastTokensPerSecond = tpsVal;
+            }
 
             if (doc.RootElement.TryGetProperty("content", out var contentProp))
             {
@@ -452,17 +550,157 @@ public sealed class OllamaClient
             }
 
             if (!string.IsNullOrWhiteSpace(reply) &&
-                !reply.StartsWith("[SpectraGravity] No AI model is currently loaded", StringComparison.OrdinalIgnoreCase))
+                !reply.StartsWith("[SpectraGravity] No AI model is currently loaded", StringComparison.OrdinalIgnoreCase) &&
+                !reply.StartsWith("[SpectraEngine Error]:", StringComparison.OrdinalIgnoreCase))
             {
                 return reply;
             }
+
+            LastChatError = string.IsNullOrWhiteSpace(reply) ? "Empty AI response" : reply;
         }
-        catch
+        catch (Exception ex)
         {
+            LastChatError = ex.Message;
             return null;
         }
 
         return null;
+    }
+
+    public async IAsyncEnumerable<string> AskQuestionStreamAsync(
+        string systemPrompt,
+        IEnumerable<(string Role, string Content)> conversationHistory,
+        string? modelOverride = null,
+        [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        LastChatError = string.Empty;
+        LastTokensPerSecond = 0;
+        string targetModel = !string.IsNullOrWhiteSpace(modelOverride) ? NormalizeModelName(modelOverride) : DefaultModel;
+        await EnsureModelReadyAsync(targetModel, ct).ConfigureAwait(false);
+
+        var messagesList = new List<object>
+        {
+            new { role = "system", content = systemPrompt }
+        };
+
+        foreach (var (role, text) in conversationHistory)
+        {
+            messagesList.Add(new { role = role, content = text });
+        }
+
+        var payload = new
+        {
+            model = targetModel,
+            computeMode = _computeMode,
+            messages = messagesList,
+            temperature = 0.35,
+            maxTokens = 1024,
+            stream = true,
+            jsonFormat = false
+        };
+
+        string requestJson = JsonSerializer.Serialize(payload);
+        using var req = new HttpRequestMessage(HttpMethod.Post, $"{EndpointUrl}/api/spectra/chat")
+        {
+            Content = new StringContent(requestJson, Encoding.UTF8, "application/json")
+        };
+
+        HttpResponseMessage? resp = null;
+        try
+        {
+            resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+            {
+                LastChatError = $"SpectraGravity HTTP {(int)resp.StatusCode}";
+                yield break;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            LastChatError = ex.Message;
+            resp?.Dispose();
+            yield break;
+        }
+
+        using (resp)
+        {
+            var sw = Stopwatch.StartNew();
+            int chunkCount = 0;
+            LastModelUsed = targetModel;
+
+            await using var bodyStream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            using var reader = new StreamReader(bodyStream, Encoding.UTF8);
+
+            while (!ct.IsCancellationRequested)
+            {
+                string? line;
+                try
+                {
+                    line = await reader.ReadLineAsync(ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    LastChatError = ex.Message;
+                    break;
+                }
+
+                if (line == null)
+                    break;
+
+                if (!line.StartsWith("data:", StringComparison.Ordinal))
+                    continue;
+
+                string data = line["data:".Length..].Trim();
+                if (string.IsNullOrEmpty(data) || string.Equals(data, "[DONE]", StringComparison.Ordinal))
+                {
+                    if (string.Equals(data, "[DONE]", StringComparison.Ordinal))
+                        break;
+                    continue;
+                }
+
+                string? piece = null;
+                try
+                {
+                    using var doc = JsonDocument.Parse(data);
+                    if (doc.RootElement.TryGetProperty("token", out var tokProp))
+                    {
+                        piece = tokProp.GetString();
+                    }
+                }
+                catch
+                {
+                    continue;
+                }
+
+                if (string.IsNullOrEmpty(piece))
+                    continue;
+
+                if (chunkCount == 0 &&
+                    (piece.StartsWith("[SpectraGravity] No AI model is currently loaded", StringComparison.OrdinalIgnoreCase) ||
+                     piece.StartsWith("[SpectraEngine Error]:", StringComparison.OrdinalIgnoreCase)))
+                {
+                    LastChatError = piece;
+                    yield break;
+                }
+
+                chunkCount++;
+                yield return piece;
+            }
+
+            sw.Stop();
+            if (chunkCount > 0 && sw.Elapsed.TotalSeconds > 0.05)
+            {
+                LastTokensPerSecond = Math.Round(chunkCount / sw.Elapsed.TotalSeconds, 1);
+            }
+        }
     }
 
     public static string? FindSpectraGravityExecutablePath() =>
@@ -490,7 +728,7 @@ public sealed class OllamaClient
         return candidates.FirstOrDefault(File.Exists);
     }
 
-    public static bool TryLaunchSpectraGravityApp(out string message)
+    public static bool TryLaunchSpectraGravityApp(out string message, bool startMinimized = false)
     {
         string? exePath = FindSpectraGravityExecutablePath();
         if (string.IsNullOrWhiteSpace(exePath))
@@ -504,6 +742,7 @@ public sealed class OllamaClient
             Process.Start(new ProcessStartInfo
             {
                 FileName = exePath,
+                Arguments = startMinimized ? "--minimized" : "",
                 WorkingDirectory = Path.GetDirectoryName(exePath) ?? "",
                 UseShellExecute = true
             })?.Dispose();

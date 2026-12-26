@@ -45,7 +45,12 @@ public partial class App : System.Windows.Application
         // 2. Command-line argument inspection: Safe Recovery Mode
         if (IsSafeRecoveryRequested(e.Args))
         {
-            await ExecuteSafeRecoveryAsync();
+            bool silentRecovery = e.Args.Any(a =>
+                string.Equals(a, "--silent", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(a, "-silent", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(a, "/silent", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(a, "--quiet", StringComparison.OrdinalIgnoreCase));
+            await ExecuteSafeRecoveryAsync(silentRecovery);
             return;
         }
 
@@ -213,7 +218,7 @@ public partial class App : System.Windows.Application
         return false;
     }
 
-    private static async Task ExecuteSafeRecoveryAsync()
+    private static async Task ExecuteSafeRecoveryAsync(bool silent = false)
     {
         RotatingFileLogger.LogInfo("Safe Recovery Mode triggered via command line.");
 
@@ -330,17 +335,20 @@ public partial class App : System.Windows.Application
             }
         }
 
-        MessageBox.Show(
-            "SpectraNetworkManager Safe Recovery Mode Completed:\n\n" +
-            (restoredViaIpc
-                ? "• All defaults and network configurations restored via SpectraNetworkManager Engine service.\n"
-                : $"• Removed {removedRules} SpectraNetworkManager firewall rules.\n" +
-                  $"• Cleared {removedLockouts} kernel execution lockouts (IFEO).\n" +
-                  "• Firewall outbound default restored to Allow.\n" +
-                  "• System DNS restored to original network adapter configuration.\n" +
-                  "• Temporary block decisions cleared.\n\n") +
-            "Your network connectivity is restored.",
-            "SpectraNetworkManager Safe Recovery", MessageBoxButton.OK, MessageBoxImage.Information);
+        if (!silent)
+        {
+            MessageBox.Show(
+                "SpectraNetworkManager Safe Recovery Mode Completed:\n\n" +
+                (restoredViaIpc
+                    ? "• All defaults and network configurations restored via SpectraNetworkManager Engine service.\n"
+                    : $"• Removed {removedRules} SpectraNetworkManager firewall rules.\n" +
+                      $"• Cleared {removedLockouts} kernel execution lockouts (IFEO).\n" +
+                      "• Firewall outbound default restored to Allow.\n" +
+                      "• System DNS restored to original network adapter configuration.\n" +
+                      "• Temporary block decisions cleared.\n\n") +
+                "Your network connectivity is restored.",
+                "SpectraNetworkManager Safe Recovery", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
 
         Current.Shutdown(0);
     }

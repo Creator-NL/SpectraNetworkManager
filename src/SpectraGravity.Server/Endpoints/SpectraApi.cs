@@ -15,21 +15,27 @@ public static class SpectraApi
         var group = app.MapGroup("/api/spectra");
 
         // 1. Status & Telemetry
-        group.MapGet("/status", () => Results.Ok(new
+        group.MapGet("/status", () =>
         {
-            engineMode = LlamaNative.IsCudaLoaded ? "Native In-Process (llama.dll + CUDA GPU)" : "Native In-Process (llama.dll + CPU)",
-            isLoaded = engine.IsLoaded,
-            isStandby = engine.IsStandby,
-            standbyModel = engine.StandbyModelName,
-            modelName = engine.CurrentModelName,
-            modelPath = engine.CurrentModelPath,
-            gpuLayers = engine.CurrentGpuLayers,
-            offloadedLayers = engine.OffloadedLayersReport,
-            contextLength = engine.CurrentContextLength,
-            dynamicVram = engine.DynamicVramEnabled,
-            idleTimeoutMinutes = engine.IdleTimeoutMinutes,
-            toolCount = mcp.GetAllTools().Count
-        }));
+            LlamaNative.EnsureLoaded();
+            return Results.Ok(new
+            {
+                engineMode = LlamaNative.IsCudaLoaded ? "Native In-Process (llama.dll + CUDA GPU)" : "Native In-Process (llama.dll + CPU System RAM)",
+                cudaAvailable = LlamaNative.IsCudaLoaded,
+                isLoaded = engine.IsLoaded,
+                isStandby = engine.IsStandby,
+                standbyModel = engine.StandbyModelName,
+                modelName = engine.CurrentModelName,
+                modelPath = engine.CurrentModelPath,
+                gpuLayers = engine.CurrentGpuLayers,
+                offloadedLayers = engine.OffloadedLayersReport,
+                lastError = engine.LastLoadError,
+                contextLength = engine.CurrentContextLength,
+                dynamicVram = engine.DynamicVramEnabled,
+                idleTimeoutMinutes = engine.IdleTimeoutMinutes,
+                toolCount = mcp.GetAllTools().Count
+            });
+        });
 
         // 2. Discover Local GGUF Models
         group.MapGet("/models", () =>
@@ -87,15 +93,23 @@ public static class SpectraApi
                 return Results.BadRequest(new { error = "ModelPath is required" });
             }
 
-            var success = await engine.LoadModelAsync(req.ModelPath, req.GpuLayers, req.ContextLength);
+            int effectiveGpuLayers = string.Equals(req.ComputeMode, "Cpu", StringComparison.OrdinalIgnoreCase)
+                ? 0
+                : req.GpuLayers;
+
+            var success = await engine.LoadModelAsync(req.ModelPath, effectiveGpuLayers, req.ContextLength);
             return success
                 ? Results.Ok(new
                 {
                     success = true,
                     modelName = engine.CurrentModelName,
-                    offloadedLayers = engine.OffloadedLayersReport
+                    gpuLayers = engine.CurrentGpuLayers,
+                    offloadedLayers = engine.OffloadedLayersReport,
+                    cudaAvailable = LlamaNative.IsCudaLoaded
                 })
-                : Results.Problem("Failed to load model into native llama.dll engine.");
+                : Results.Problem(!string.IsNullOrWhiteSpace(engine.LastLoadError)
+                    ? engine.LastLoadError
+                    : "Failed to load model into native llama.dll engine.");
         });
 
         group.MapPost("/models/unload", async () =>
@@ -128,6 +142,46 @@ public static class SpectraApi
             var profileSettings = !string.IsNullOrEmpty(req.ProfileName)
                 ? profiles.LoadProfile(req.ProfileName)
                 : (profiles.LoadProfile("Spectra System") ?? profiles.GetDefaultSettings());
+
+            // Auto-load or swap model on demand when requested by SpectraNetworkManager or when server is unloaded/standby
+            bool forceCpu = string.Equals(req.ComputeMode, "Cpu", StringComparison.OrdinalIgnoreCase);
+            int desiredGpuLayers = forceCpu ? 0 : (profileSettings?.GpuLayers ?? 99);
+            int desiredCtx = profileSettings?.ContextLength > 0 ? profileSettings.ContextLength : 8192;
+
+            string? requestedName = string.IsNullOrWhiteSpace(req.Model) ? null : Path.GetFileName(req.Model.Trim());
+            bool needsModelLoad = !engine.IsLoaded ||
+                (!string.IsNullOrWhiteSpace(requestedName) &&
+                 !string.Equals(engine.CurrentModelName, requestedName, StringComparison.OrdinalIgnoreCase)) ||
+                (forceCpu && engine.CurrentGpuLayers != 0);
+
+            if (needsModelLoad)
+            {
+                string? targetPath = null;
+                if (!string.IsNullOrWhiteSpace(req.Model) && File.Exists(req.Model))
+                {
+                    targetPath = req.Model;
+                }
+                else
+                {
+                    var localModels = DiscoverLocalGgufModels();
+                    if (!string.IsNullOrWhiteSpace(requestedName))
+                    {
+                        targetPath = localModels.FirstOrDefault(p =>
+                            string.Equals(Path.GetFileName(p), requestedName, StringComparison.OrdinalIgnoreCase));
+                    }
+
+                    targetPath ??= (!string.IsNullOrWhiteSpace(engine.StandbyModelPath) && File.Exists(engine.StandbyModelPath))
+                        ? engine.StandbyModelPath
+                        : (!string.IsNullOrWhiteSpace(profileSettings?.ModelPath) && File.Exists(profileSettings.ModelPath)
+                            ? profileSettings.ModelPath
+                            : localModels.FirstOrDefault());
+                }
+
+                if (!string.IsNullOrWhiteSpace(targetPath) && File.Exists(targetPath))
+                {
+                    await engine.LoadModelAsync(targetPath, desiredGpuLayers, desiredCtx, context.RequestAborted);
+                }
+            }
 
             bool stream = req.Stream ?? true;
 
@@ -214,7 +268,7 @@ public static class SpectraApi
         return results;
     }
 
-    public record LoadModelRequest(string ModelPath, int GpuLayers = 99, int ContextLength = 8192);
+    public record LoadModelRequest(string ModelPath, int GpuLayers = 99, int ContextLength = 8192, string ComputeMode = "Auto");
     public record VramConfigRequest(bool Enabled = true, int TimeoutMinutes = 5);
     public record ChatRequestDto(
         string? Prompt,
@@ -223,6 +277,8 @@ public static class SpectraApi
         double? Temperature,
         int? MaxTokens,
         bool? Stream = true,
-        bool? JsonFormat = false);
+        bool? JsonFormat = false,
+        string? Model = null,
+        string? ComputeMode = null);
     public record EmbeddingsRequestDto(string Text);
 }

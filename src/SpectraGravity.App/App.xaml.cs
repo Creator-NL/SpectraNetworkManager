@@ -28,6 +28,8 @@ public partial class App : System.Windows.Application
     {
         base.OnStartup(e);
 
+        SetupUnhandledExceptionLogging();
+
         if (e.Args.Contains("--verify-native", StringComparer.OrdinalIgnoreCase))
         {
             string summary = LlamaNative.VerifyNativeSummary();
@@ -106,9 +108,48 @@ public partial class App : System.Windows.Application
         Engine.OnStatusChanged += _ => Dispatcher.InvokeAsync(RefreshTrayTooltip);
         RefreshTrayTooltip();
 
-        if (!e.Args.Contains("--minimized", StringComparer.OrdinalIgnoreCase))
+        if (!e.Args.Contains("--minimized", StringComparer.OrdinalIgnoreCase) &&
+            !e.Args.Contains("--headless", StringComparer.OrdinalIgnoreCase))
         {
             ShowMainWindow();
+        }
+    }
+
+    private void SetupUnhandledExceptionLogging()
+    {
+        DispatcherUnhandledException += (_, args) =>
+        {
+            LogCrashDiagnostics("DispatcherUnhandledException", args.Exception);
+            args.Handled = true;
+        };
+
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            LogCrashDiagnostics("AppDomain.UnhandledException", args.ExceptionObject as Exception);
+        };
+
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            LogCrashDiagnostics("TaskScheduler.UnobservedTaskException", args.Exception);
+            args.SetObserved();
+        };
+    }
+
+    private static void LogCrashDiagnostics(string source, Exception? ex)
+    {
+        try
+        {
+            string logDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "SpectraGravity",
+                "logs");
+            Directory.CreateDirectory(logDir);
+            string logFile = Path.Combine(logDir, "crash.log");
+            string entry = $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff zzz}] [{source}] {ex?.ToString() ?? "Unknown unmanaged error"}{Environment.NewLine}";
+            File.AppendAllText(logFile, entry);
+        }
+        catch
+        {
         }
     }
 

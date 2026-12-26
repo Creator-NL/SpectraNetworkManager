@@ -27,6 +27,7 @@ public interface ILLMEngine
     string CurrentModelName { get; }
     int CurrentGpuLayers { get; }
     string OffloadedLayersReport { get; }
+    string LastLoadError { get; }
     int CurrentContextLength { get; }
 
     void ConfigureDynamicVram(bool enabled, int timeoutMinutes);

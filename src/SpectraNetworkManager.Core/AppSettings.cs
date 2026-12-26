@@ -28,6 +28,7 @@ public sealed record AppSettings
     public bool AiAutoInvestigateUnverified { get; init; }
     public string OllamaEndpoint { get; init; } = "http://127.0.0.1:8080";
     public string OllamaModel { get; init; } = "Qwen2.5-14B-Instruct-Q6_K.gguf";
+    public string AiComputeDevice { get; init; } = "Auto"; // "Auto", "Cpu", "Gpu"
     public int SpectraGravitySleepTimeoutMinutes { get; init; } = 5;
     public bool TwoStepSentinelEnabled { get; init; }
     public string GatekeeperModel { get; init; } = "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf";
@@ -52,6 +53,7 @@ public sealed record AppSettings
     public bool MinimalKeepFastUiPollingActive { get; init; }
     public bool MinimalAutoEnableOnHeavyTraining { get; init; }
     public bool MinimalAllowOnlySmall1BModel { get; init; }
+    public bool MinimalManualOverridePaused { get; init; }
 
     public MinimalAiModelPolicy GetEffectiveMinimalAiPolicy()
     {

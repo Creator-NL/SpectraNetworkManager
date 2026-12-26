@@ -1,6 +1,6 @@
-# 🧪 SpectraNetworkManager v2.6.0 — Complete Testing & Verification Guide
+# 🧪 SpectraNetworkManager v2.6.5 — Complete Testing & Verification Guide
 
-Welcome! This hands-on guide walks through every major feature in **SpectraNetworkManager v2.6.0** and shows practical ways to test each one safely on your Windows PC.
+Welcome! This hands-on guide walks through every major feature in **SpectraNetworkManager v2.6.5** and shows practical ways to test each one safely on your Windows PC and non-RTX laptops.
 
 > **Important Prerequisite:** Many network features (raw packet capture, DNS Sinkhole port 53 binding, Geo-Fence Windows Firewall rules, and Upload/Download Traffic Limiting) require Administrator privileges. Launch `SpectraNetworkManager` as Administrator (or click the **`ADMINISTRATOR`** switch in the top-right header) before testing.
 
@@ -26,17 +26,18 @@ Welcome! This hands-on guide walks through every major feature in **SpectraNetwo
 ## 1. Installation, Clean Install & Integrity Check
 
 ### Release Artifacts
-- **Windows Installer:** `installer\output\SpectraNetworkManager-v2.6.0-Setup.exe`
-  - SHA-256: `F8FFD1974C7C24AB6E0324EA2C650D064312A57156E9D9C85BCB73A566941B70`
-- **Portable Archive:** `installer\output\SpectraNetworkManager-v2.6.0-Portable.zip`
-  - SHA-256: `83D4FF1DC6072BFD7F0659C92C18012C2621AD95460ECC84F3BF3732487E3FA8`
+- **Windows Installer:** `installer\output\SpectraNetworkManager-v2.6.5-Setup.exe`
+  - SHA-256: `EF433BC0CC4575C71F1505F47DD15CA03744C8D4B628086507F49779483E978D`
+- **Portable Archive:** `installer\output\SpectraNetworkManager-v2.6.5-Portable.zip`
+  - SHA-256: `CE7387C6C5C8D4534695725905C4B3B818FAB4B0318FFBCE90D2E8EF4FE73BF8`
+- **Mozilla-Signed Firefox Extension (`v2.6.5`):** `extensions\spectra-browser-guard\dist\4f3218a9228640cd957b-2.6.5.xpi` *(SHA-256: `A566CD54BA380A05838F737507F31196A21CD8FC0C183FBE28A118D0482C0C26` — also bundled inside both Setup.exe & Portable.zip for 1-click install!)*
 
 ### Test Steps
 1. Optionally verify the checksum in PowerShell:
    ```powershell
-   Get-FileHash .\installer\output\SpectraNetworkManager-v2.6.0-Setup.exe -Algorithm SHA256
+   Get-FileHash .\installer\output\SpectraNetworkManager-v2.6.5-Setup.exe -Algorithm SHA256
    ```
-2. Run `SpectraNetworkManager-v2.6.0-Setup.exe`:
+2. Run `SpectraNetworkManager-v2.6.5-Setup.exe`:
    - For a normal upgrade, leave **Clean Install** unchecked so your rules, blocklists, and Sentinel baselines are preserved.
    - To start fresh, check the optional **Clean Install** task in the wizard to wipe previous local config/databases cleanly.
 3. Launch SpectraNetworkManager as Administrator and verify **`Quick Start`** and **`Check for Update`** are accessible from the **`⚙️ Settings`** dropdown.
@@ -218,8 +219,18 @@ Open the **`Browser Guard`** tab in **SpectraNetworkManager**.
 ### A. Date Added, Duplicate Cleanup & Precision YouTube Zuignap
 1. Confirm newly added rules display a **`DATE ADDED`** timestamp and can be searched/filtered by date, title, URL, or video ID.
 2. Click **`🧹 Check Duplicates`** to detect and remove any duplicate custom rules while keeping built-in shields and descriptive titles.
-3. With the browser extension connected, use the **Zuignap Element Picker** on a single YouTube video card or watch page:
-   - Confirm **only that single video** is blocked, while `https://www.youtube.com/` and all other YouTube videos continue working normally!
+3. With the official Mozilla-signed Firefox extension (**`v2.6.5`**, bundled in `extensions\spectra-browser-guard\dist\4f3218a9228640cd957b-2.6.5.xpi` for 1-click install via **`Install Extensions` → `Mozilla Firefox`**) connected, test **Isolated `START`/`MIDDLE`/`END` YouTube AdShield**, **Zuignap Video & Creator Blocking**, **Diagnostic Session Flight Recorder**, and **Smart Autoplay Skip**:
+   - Click a video thumbnail/title in normal mode: confirm **only that single video** is blocked, while `https://www.youtube.com/` and other videos continue working normally.
+   - Click a creator link (e.g. `www.youtube.com/@AsmonTV`) directly under a video card—or click **`👤 BLOCK YOUTUBE CREATOR (@HANDLE)`** in the extension popup / toggle **`👤 Creator`** in the Zuignap HUD—and confirm all video cards, Shorts, watch playback, and channel pages for that creator are blocked.
+   - You can also type `@CreatorHandle` directly into **Browser Guard → `+ Add Block Rule`**.
+   - Click **`🔴 RECORD DIAGNOSTIC SESSION`** in the extension toolbar popup to watch the floating YouTube corner marker pill (`● REC 00:00 | 🚩 Mark Issue | ⏹️ Stop`), stamp a bookmark, click **`⏹️ Stop`**, and inspect the full timeline inside **Browser Guard → `📼 Recorded Sessions`** (with **`🤖 Analyze with Spectra AI`** and **`📋 Copy Report`**).
+
+### C. Non-RTX Laptop CPU / Normal RAM AI & Controlled Install (`v2.6.5`)
+1. **CPU / Normal RAM Model Loading (Laptops without RTX GPU):**
+   - Open **`Spectra AI`** (or **2-Step Sentinel Setup** / **SpectraGravity Model Manager**), set **Memory** to **`Auto`** (or **`CPU RAM`**), and load a local `.gguf` model (e.g., `Llama-3.2-1B-Instruct-Q4_K_M.gguf`). Confirm it loads cleanly into **Normal System RAM (`0/N layers`)** without requiring CUDA 13 or NVIDIA drivers.
+2. **Controlled Install (`Programs` → `🧪 Controlled Install`):**
+   - Browse any `.exe` or `.msi` installer, optionally toggle **Offline Install Sandbox**, **Auto-Disable New Startup Items**, or **Create System Restore Point**, and click **`▶ Start Controlled Install`**.
+   - Once setup completes, click **`⏹ Finish & Save Report`** to inspect recorded **Files & Binaries (SHA-256 + Signer)**, **Registry Changes**, **Services/Drivers/Startup**, and **Processes/Network**, then try **`✨ Audit Install with Spectra AI`**, **`📄 Export HTML`**, and **`🧹 Controlled Uninstall & Sweep Leftovers...`**.
 
 ### B. AI Ad Investigator Sandbox & Live Browser Test
 1. Click **`🤖 AI Ad Investigator...`** ➔ **`🧪 Analyze Custom DOM Bundle`**:
@@ -231,15 +242,15 @@ Open the **`Browser Guard`** tab in **SpectraNetworkManager**.
 ## 13. Running the Automated Test Suites
 
 ### A. Browser Guard Extension Tests (Node.js)
-Verify all 13 extension scenarios (YouTube AdShield state machine, AI cosmetic stylesheet & scroll-lock repair, and single-video rule isolation):
+Verify all 38 extension scenarios (real HTML5 getter-only DOM descriptors, CSP-proof MV3 `world: "MAIN"` bridge, Firefox Xray read-only `history`, isolated `START`/`MIDDLE`/`END` YouTube phase engines, `<1ms` Pre-Roll `MutationObserver` & `NaN`-duration mute lock, double-ad pod zero-bleed silence, post-roll & natural end-of-video lifecycle, 5s Play-at-Start watchdog, manual pause protection, Smart Autoplay Skip, Diagnostic Flight Recorder, AI cosmetic stylesheet & scroll-lock repair, single-video isolation, and YouTube Creator `@Handle` picking & blocking):
 ```powershell
 node .\extensions\spectra-browser-guard\tests\test-youtube-engine.js
 ```
-Expected output: **`Results: 13 Passed, 0 Failed`**.
+Expected output: **`Results: 38 Passed, 0 Failed`**.
 
 ### B. Full Solution Build & All 4 .NET Automated Suites
 ```powershell
 dotnet build .\SpectraNetworkManager.sln -c Release
 dotnet test .\SpectraNetworkManager.sln --no-build -c Release
 ```
-Expected totals (v2.6.0): **368 passed, 0 failed, 0 skipped** (`266` Core, `52` Platform.Windows, `43` CommitManager, `7` Gravity).
+Expected totals (v2.6.5): **376 passed, 0 failed, 0 skipped** (`272` Core, `53` Platform.Windows, `43` CommitManager, `8` Gravity).

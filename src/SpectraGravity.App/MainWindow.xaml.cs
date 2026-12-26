@@ -131,8 +131,13 @@ public partial class MainWindow : Window
         LogOutput.ScrollToEnd();
     }
 
-    private static string GetAcceleratorTargetLabel() =>
-        LlamaNative.IsCudaLoaded ? "GPU VRAM" : "CPU RAM";
+    private static string GetAcceleratorTargetLabel(string? computeMode = null)
+    {
+        LlamaNative.EnsureLoaded();
+        if (string.Equals(computeMode, "Cpu", StringComparison.OrdinalIgnoreCase))
+            return "CPU System RAM";
+        return LlamaNative.IsCudaLoaded ? "GPU VRAM" : "CPU System RAM";
+    }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
@@ -367,9 +372,24 @@ public partial class MainWindow : Window
             // 7. Load or Switch Model into VRAM / CPU RAM
             else if (raw.StartsWith("UE_LOAD_MODEL:", StringComparison.Ordinal) || raw.StartsWith("UE_SWITCH_MODEL:", StringComparison.Ordinal))
             {
-                var modelTarget = raw.StartsWith("UE_LOAD_MODEL:", StringComparison.Ordinal)
+                var rawPayload = raw.StartsWith("UE_LOAD_MODEL:", StringComparison.Ordinal)
                     ? raw["UE_LOAD_MODEL:".Length..].Trim()
                     : raw["UE_SWITCH_MODEL:".Length..].Trim();
+
+                string requestedMode = "";
+                var modelTarget = rawPayload;
+                int pipeIdx = rawPayload.IndexOf('|');
+                if (pipeIdx > 0 && pipeIdx <= 8)
+                {
+                    var prefix = rawPayload[..pipeIdx].Trim();
+                    if (prefix.Equals("Auto", StringComparison.OrdinalIgnoreCase) ||
+                        prefix.Equals("Cpu", StringComparison.OrdinalIgnoreCase) ||
+                        prefix.Equals("Gpu", StringComparison.OrdinalIgnoreCase))
+                    {
+                        requestedMode = prefix;
+                        modelTarget = rawPayload[(pipeIdx + 1)..].Trim();
+                    }
+                }
 
                 string? resolvedPath = null;
                 if (File.Exists(modelTarget))
@@ -384,23 +404,36 @@ public partial class MainWindow : Window
 
                 if (!string.IsNullOrEmpty(resolvedPath) && File.Exists(resolvedPath))
                 {
-                    AppendLog($"[LOADING MODEL] Spawning engine with: {Path.GetFileName(resolvedPath)}");
+                    var settings = App.Profiles.LoadProfile("Spectra System") ?? App.Profiles.GetDefaultSettings();
+                    if (!string.IsNullOrEmpty(requestedMode))
+                    {
+                        settings.ComputeMode = requestedMode;
+                    }
+                    string targetLabel = GetAcceleratorTargetLabel(settings.ComputeMode);
+                    int effectiveGpuLayers = string.Equals(settings.ComputeMode, "Cpu", StringComparison.OrdinalIgnoreCase)
+                        ? 0
+                        : settings.GpuLayers;
+
+                    AppendLog($"[LOADING MODEL] Loading {Path.GetFileName(resolvedPath)} into {targetLabel} (Mode: {settings.ComputeMode})");
                     EngineStatusDot.Fill = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFF, 0xA7, 0x26));
                     EngineStatusText.Text = $"Loading {Path.GetFileName(resolvedPath)}...";
-                    FooterStatus.Text = $"Loading {Path.GetFileName(resolvedPath)} into {GetAcceleratorTargetLabel()}...";
+                    FooterStatus.Text = $"Loading {Path.GetFileName(resolvedPath)} into {targetLabel}...";
                     HeaderLoadBtn.IsEnabled = false;
 
-                    var settings = App.Profiles.LoadProfile("Spectra System") ?? App.Profiles.GetDefaultSettings();
                     settings.ModelPath = resolvedPath;
                     App.Profiles.SaveProfile(settings.ActiveProfileName ?? "Spectra System", settings);
 
                     _ = Task.Run(async () =>
                     {
-                        var ok = await App.Engine.LoadModelAsync(resolvedPath, settings.GpuLayers, settings.ContextLength);
+                        var ok = await App.Engine.LoadModelAsync(resolvedPath, effectiveGpuLayers, settings.ContextLength);
                         Dispatcher.Invoke(() =>
                         {
                             HeaderLoadBtn.IsEnabled = true;
                             UpdateEngineStatus(ok);
+                            if (!ok && !string.IsNullOrWhiteSpace(App.Engine.LastLoadError))
+                            {
+                                FooterStatus.Text = $"Load failed: {App.Engine.LastLoadError}";
+                            }
                             SendSettingsToWebUi();
                             SendLocalModelsToWebUi();
                         });
@@ -409,6 +442,18 @@ public partial class MainWindow : Window
                 else
                 {
                     AppendLog($"[ERROR] Model file not found: {modelTarget}");
+                }
+            }
+            else if (raw.StartsWith("UE_SET_COMPUTE_MODE:", StringComparison.Ordinal))
+            {
+                var mode = raw["UE_SET_COMPUTE_MODE:".Length..].Trim();
+                if (!string.IsNullOrWhiteSpace(mode))
+                {
+                    var settings = App.Profiles.LoadProfile("Spectra System") ?? App.Profiles.GetDefaultSettings();
+                    settings.ComputeMode = mode;
+                    App.Profiles.SaveProfile(settings.ActiveProfileName ?? "Spectra System", settings);
+                    AppendLog($"[COMPUTE TARGET] Set memory target mode to: {mode} ({GetAcceleratorTargetLabel(mode)})");
+                    SendLocalModelsToWebUi();
                 }
             }
             else if (raw == "UE_UNLOAD_MODEL")
@@ -526,12 +571,17 @@ public partial class MainWindow : Window
 
     private void SendLocalModelsToWebUi()
     {
+        LlamaNative.EnsureLoaded();
+        var settings = App.Profiles.LoadProfile("Spectra System") ?? App.Profiles.GetDefaultSettings();
         var models = GetLocalGgufModels();
         var payload = new
         {
             activeModel = App.Engine.IsLoaded ? (App.Engine.CurrentModelPath?.Replace('\\', '/') ?? "") : "",
             isStandby = App.Engine.IsStandby,
             standbyModel = App.Engine.StandbyModelName?.Replace('\\', '/') ?? "",
+            cudaAvailable = LlamaNative.IsCudaLoaded,
+            computeMode = settings.ComputeMode ?? "Auto",
+            lastError = App.Engine.LastLoadError,
             localModels = models.Select(m => new
             {
                 file = Path.GetFileName(m),
@@ -890,10 +940,15 @@ public partial class MainWindow : Window
                 ? settings.ModelPath
                 : models[0]);
 
-        AppendLog($"[QUICK LOAD] Loading primary model: {Path.GetFileName(modelToLoad)} (GPU Layers: {settings.GpuLayers})");
+        string targetLabel = GetAcceleratorTargetLabel(settings.ComputeMode);
+        int effectiveGpuLayers = string.Equals(settings.ComputeMode, "Cpu", StringComparison.OrdinalIgnoreCase)
+            ? 0
+            : settings.GpuLayers;
+
+        AppendLog($"[QUICK LOAD] Loading primary model: {Path.GetFileName(modelToLoad)} into {targetLabel} (GPU Layers: {effectiveGpuLayers})");
         EngineStatusDot.Fill = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFF, 0xA7, 0x26));
         EngineStatusText.Text = $"Loading {Path.GetFileName(modelToLoad)}...";
-        FooterStatus.Text = $"Loading {Path.GetFileName(modelToLoad)} into {GetAcceleratorTargetLabel()}...";
+        FooterStatus.Text = $"Loading {Path.GetFileName(modelToLoad)} into {targetLabel}...";
         HeaderLoadBtn.IsEnabled = false;
 
         settings.ModelPath = modelToLoad;
@@ -901,11 +956,15 @@ public partial class MainWindow : Window
 
         _ = Task.Run(async () =>
         {
-            var ok = await App.Engine.LoadModelAsync(modelToLoad, settings.GpuLayers, settings.ContextLength);
+            var ok = await App.Engine.LoadModelAsync(modelToLoad, effectiveGpuLayers, settings.ContextLength);
             Dispatcher.Invoke(() =>
             {
                 HeaderLoadBtn.IsEnabled = true;
                 UpdateEngineStatus(ok);
+                if (!ok && !string.IsNullOrWhiteSpace(App.Engine.LastLoadError))
+                {
+                    FooterStatus.Text = $"Load failed: {App.Engine.LastLoadError}";
+                }
                 SendSettingsToWebUi();
                 SendLocalModelsToWebUi();
             });
@@ -990,8 +1049,9 @@ public partial class MainWindow : Window
             }
             else
             {
+                string pinLabel = App.Engine.CurrentGpuLayers > 0 ? "Pinned in GPU VRAM" : "Loaded in System RAM (CPU)";
                 EngineStatusText.Text = $"Online: {App.Engine.CurrentModelName}";
-                FooterStatus.Text = $"Model active: {App.Engine.CurrentModelName} • GPU: {App.Engine.OffloadedLayersReport} • Context: {App.Engine.CurrentContextLength} • Pinned in VRAM";
+                FooterStatus.Text = $"Model active: {App.Engine.CurrentModelName} • Compute: {App.Engine.OffloadedLayersReport} • Context: {App.Engine.CurrentContextLength} • {pinLabel}";
             }
             HeaderLoadBtn.Content = "⚡ Unload Model";
         }

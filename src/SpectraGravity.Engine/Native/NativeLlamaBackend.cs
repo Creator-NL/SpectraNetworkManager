@@ -31,8 +31,11 @@ public class NativeLlamaBackend : IDisposable
     public int TotalModelLayers { get; private set; }
     public int OffloadedGpuLayers { get; private set; }
     public string OffloadedLayersReport { get; private set; } = string.Empty;
+    public string LastLoadError { get; private set; } = string.Empty;
     public int CurrentContextLength { get; private set; }
+    public int CurrentBatchSize => _currentBatchSize;
     public int EmbeddingDimension { get; private set; }
+    private int _currentBatchSize = 512;
 
     public event Action<string>? OnLogReceived;
 
@@ -87,10 +90,10 @@ ws     ::= ([ \t\n] ws)?
                 instance.TotalModelLayers = total;
                 instance.OffloadedLayersReport = offloaded > 0
                     ? $"{offloaded}/{total} layers on GPU (CUDA)"
-                    : $"0/{total} layers (CPU)";
+                    : $"0/{total} layers (CPU System RAM)";
                 instance.OnLogReceived?.Invoke(offloaded > 0
                     ? $"[NATIVE CUDA] Offloaded {offloaded}/{total} layers to GPU VRAM"
-                    : $"[NATIVE CPU] Running all {total} layers on system CPU");
+                    : $"[NATIVE CPU] Running all {total} layers in normal System RAM (CPU)");
                 return;
             }
 
@@ -131,7 +134,8 @@ ws     ::= ([ \t\n] ws)?
     {
         if (!File.Exists(modelPath))
         {
-            OnLogReceived?.Invoke($"[NATIVE ENGINE ERROR] Model file not found: {modelPath}");
+            LastLoadError = $"Model file not found: {modelPath}";
+            OnLogReceived?.Invoke($"[NATIVE ENGINE ERROR] {LastLoadError}");
             return false;
         }
 
@@ -150,22 +154,38 @@ ws     ::= ([ \t\n] ws)?
 
     private unsafe bool LoadModelInternal(string modelPath, int gpuLayers, int contextLength)
     {
+        LastLoadError = string.Empty;
         if (!EnsureBackendInitialized())
+        {
+            LastLoadError = "Native llama.dll / ggml-cpu.dll backend failed to initialize on this PC.";
             return false;
+        }
 
         _abortRequested = false;
         OffloadedLayersReport = string.Empty;
 
-        int requestedGpuLayers = LlamaNative.IsCudaLoaded ? gpuLayers : 0;
+        int requestedGpuLayers = (LlamaNative.IsCudaLoaded && gpuLayers != 0) ? gpuLayers : 0;
+        bool isCpuOnly = requestedGpuLayers == 0;
         if (!LlamaNative.IsCudaLoaded && gpuLayers != 0)
         {
-            OnLogReceived?.Invoke("[NATIVE ENGINE] CUDA backend unavailable on this machine; automatically using CPU inference (ggml-cpu.dll).");
+            OnLogReceived?.Invoke("[NATIVE ENGINE] No NVIDIA CUDA GPU detected; automatically loading model into normal System RAM (ggml-cpu.dll).");
+        }
+        else if (gpuLayers == 0)
+        {
+            OnLogReceived?.Invoke("[NATIVE ENGINE] CPU / System RAM mode selected (0 GPU VRAM layers).");
         }
 
-        OnLogReceived?.Invoke($"[NATIVE ENGINE] Loading GGUF directly into process via llama.dll: {Path.GetFileName(modelPath)} (GPU Layers: {requestedGpuLayers}, Context: {contextLength})");
+        // On CPU-only laptops, cap default 8192 context to 4096 to keep KV cache RAM footprint fast and lightweight
+        int effectiveRequestedCtx = (isCpuOnly && !LlamaNative.IsCudaLoaded && contextLength >= 8192)
+            ? 4096
+            : contextLength;
+
+        string targetLabel = isCpuOnly ? "System RAM (CPU)" : $"GPU VRAM ({requestedGpuLayers} layers)";
+        OnLogReceived?.Invoke($"[NATIVE ENGINE] Loading GGUF via llama.dll into {targetLabel}: {Path.GetFileName(modelPath)} (Context: {effectiveRequestedCtx})");
 
         var modelParams = LlamaNative.llama_model_default_params();
-        modelParams.n_gpu_layers = requestedGpuLayers < 0 ? 999 : requestedGpuLayers;
+        modelParams.n_gpu_layers = isCpuOnly ? 0 : (requestedGpuLayers < 0 ? 999 : requestedGpuLayers);
+        modelParams.use_mmap = 1;
 
         byte[] pathUtf8 = Encoding.UTF8.GetBytes(modelPath + "\0");
         fixed (byte* pPath = pathUtf8)
@@ -175,49 +195,60 @@ ws     ::= ([ \t\n] ws)?
 
         if (_model == IntPtr.Zero)
         {
-            OnLogReceived?.Invoke($"[NATIVE ENGINE ERROR] llama_model_load_from_file failed for '{modelPath}'");
+            LastLoadError = $"llama_model_load_from_file failed to map '{Path.GetFileName(modelPath)}' into {targetLabel} (check available free RAM/VRAM or GGUF integrity).";
+            OnLogReceived?.Invoke($"[NATIVE ENGINE ERROR] {LastLoadError}");
             return false;
         }
 
         TotalModelLayers = LlamaNative.llama_model_n_layer(_model);
         EmbeddingDimension = LlamaNative.llama_model_n_embd(_model);
 
-        int safeCtx = Math.Max(2048, contextLength);
-        int physCores = Math.Max(4, Environment.ProcessorCount / 2);
+        int safeCtx = Math.Max(2048, effectiveRequestedCtx);
+        int physCores = Math.Max(2, Environment.ProcessorCount / 2);
+        int batchThreads = Math.Max(2, Environment.ProcessorCount - 1);
 
         var ctxParams = LlamaNative.llama_context_default_params();
         ctxParams.n_ctx = (uint)safeCtx;
-        ctxParams.n_batch = 1024;
-        ctxParams.n_ubatch = 1024;
+        ctxParams.n_batch = isCpuOnly ? 512u : 1024u;
+        ctxParams.n_ubatch = isCpuOnly ? 512u : 512u;
         ctxParams.n_threads = physCores;
-        ctxParams.n_threads_batch = Math.Max(4, Environment.ProcessorCount - 2);
-        ctxParams.flash_attn_type = LlamaNative.llama_flash_attn_type.LLAMA_FLASH_ATTN_TYPE_ENABLED;
-        ctxParams.type_k = LlamaNative.ggml_type.GGML_TYPE_Q8_0;
-        ctxParams.type_v = LlamaNative.ggml_type.GGML_TYPE_Q8_0;
-        ctxParams.offload_kqv = 1;
+        ctxParams.n_threads_batch = batchThreads;
+        // Always use F16 KV cache + AUTO FlashAttention: bundled ggml-cuda.dll compiles F16 FlashAttention kernels
+        // (and 0 Q8_0 FlashAttention kernels), preventing native ggml_abort() crashes during llama_decode on GPU & CPU.
+        ctxParams.flash_attn_type = LlamaNative.llama_flash_attn_type.LLAMA_FLASH_ATTN_TYPE_AUTO;
+        ctxParams.type_k = LlamaNative.ggml_type.GGML_TYPE_F16;
+        ctxParams.type_v = LlamaNative.ggml_type.GGML_TYPE_F16;
+        ctxParams.offload_kqv = isCpuOnly ? (byte)0 : (byte)1;
+        ctxParams.op_offload = isCpuOnly ? (byte)0 : (byte)1;
         ctxParams.kv_unified = 1;
         ctxParams.embeddings = 0;
 
         _ctx = LlamaNative.llama_init_from_model(_model, ctxParams);
 
-        // Fallback: if Q8_0 KV cache or forced Flash Attention isn't supported by a specific model architecture, retry with standard F16 KV cache
+        // Fallback: retry with conservative context parameters (2048 ctx if VRAM/RAM is tight, FlashAttention disabled)
         if (_ctx == IntPtr.Zero)
         {
-            OnLogReceived?.Invoke("[NATIVE ENGINE] Retrying context creation with standard F16 KV cache & auto Flash Attention...");
+            uint retryCtx = 2048u;
+            OnLogReceived?.Invoke($"[NATIVE ENGINE] Retrying context creation with conservative 2048 F16 KV cache...");
             var fallbackParams = LlamaNative.llama_context_default_params();
-            fallbackParams.n_ctx = (uint)safeCtx;
-            fallbackParams.n_batch = 1024;
-            fallbackParams.n_ubatch = 1024;
+            fallbackParams.n_ctx = retryCtx;
+            fallbackParams.n_batch = 512;
+            fallbackParams.n_ubatch = 512;
             fallbackParams.n_threads = physCores;
-            fallbackParams.n_threads_batch = Math.Max(4, Environment.ProcessorCount - 2);
-            fallbackParams.offload_kqv = 1;
+            fallbackParams.n_threads_batch = batchThreads;
+            fallbackParams.flash_attn_type = LlamaNative.llama_flash_attn_type.LLAMA_FLASH_ATTN_TYPE_DISABLED;
+            fallbackParams.type_k = LlamaNative.ggml_type.GGML_TYPE_F16;
+            fallbackParams.type_v = LlamaNative.ggml_type.GGML_TYPE_F16;
+            fallbackParams.offload_kqv = isCpuOnly ? (byte)0 : (byte)1;
+            fallbackParams.op_offload = isCpuOnly ? (byte)0 : (byte)1;
             fallbackParams.kv_unified = 1;
             _ctx = LlamaNative.llama_init_from_model(_model, fallbackParams);
         }
 
         if (_ctx == IntPtr.Zero)
         {
-            OnLogReceived?.Invoke("[NATIVE ENGINE ERROR] llama_init_from_model failed to allocate context.");
+            LastLoadError = $"Failed to allocate KV cache context in {targetLabel} for '{Path.GetFileName(modelPath)}' (try a smaller 0.5B–3B GGUF model on low-RAM laptops).";
+            OnLogReceived?.Invoke($"[NATIVE ENGINE ERROR] {LastLoadError}");
             LlamaNative.llama_model_free(_model);
             _model = IntPtr.Zero;
             return false;
@@ -226,6 +257,8 @@ ws     ::= ([ \t\n] ws)?
         CurrentModelPath = modelPath;
         CurrentGpuLayers = requestedGpuLayers;
         CurrentContextLength = (int)LlamaNative.llama_n_ctx(_ctx);
+        uint actualBatch = LlamaNative.llama_n_batch(_ctx);
+        _currentBatchSize = actualBatch >= 64 ? (int)actualBatch : 512;
 
         if (string.IsNullOrEmpty(OffloadedLayersReport))
         {
@@ -234,7 +267,7 @@ ws     ::= ([ \t\n] ws)?
                 : 0;
             OffloadedLayersReport = actualOffloaded > 0
                 ? $"{actualOffloaded}/{TotalModelLayers} layers on GPU (CUDA)"
-                : $"0/{TotalModelLayers} layers (CPU)";
+                : $"0/{TotalModelLayers} layers (CPU System RAM)";
         }
 
         double sizeMb = LlamaNative.llama_model_size(_model) / (1024.0 * 1024.0);
@@ -524,7 +557,7 @@ ws     ::= ([ \t\n] ws)?
         IntPtr mem = LlamaNative.llama_get_memory(_ctx);
         LlamaNative.llama_memory_clear(mem, true);
 
-        const int batchLimit = 1024;
+        int batchLimit = Math.Clamp(_currentBatchSize, 64, 512);
         fixed (int* pTokens = tokens)
         {
             for (int i = 0; i < tokens.Length; i += batchLimit)
@@ -575,6 +608,25 @@ ws     ::= ([ \t\n] ws)?
                 Span<char> chars = stackalloc char[charCount];
                 utf8Decoder.GetChars(new ReadOnlySpan<byte>(pieceBuf, byteLen), chars, flush: false);
                 decodedPiece = new string(chars);
+            }
+        }
+        else if (byteLen < 0 && byteLen > -16384)
+        {
+            int needed = -byteLen;
+            byte[] largeBuf = new byte[needed + 1];
+            fixed (byte* pLarge = largeBuf)
+            {
+                int retryLen = LlamaNative.llama_token_to_piece(vocab, tokenId, pLarge, largeBuf.Length, 0, true);
+                if (retryLen > 0)
+                {
+                    int charCount = utf8Decoder.GetCharCount(new ReadOnlySpan<byte>(pLarge, retryLen), flush: false);
+                    if (charCount > 0)
+                    {
+                        char[] chars = new char[charCount];
+                        utf8Decoder.GetChars(new ReadOnlySpan<byte>(pLarge, retryLen), chars, flush: false);
+                        decodedPiece = new string(chars);
+                    }
+                }
             }
         }
 
@@ -632,7 +684,7 @@ ws     ::= ([ \t\n] ws)?
             IntPtr mem = LlamaNative.llama_get_memory(_ctx);
             LlamaNative.llama_memory_clear(mem, true);
 
-            const int batchLimit = 1024;
+            int batchLimit = Math.Clamp(_currentBatchSize, 64, 512);
             fixed (int* pTokens = tokens)
             {
                 for (int i = 0; i < tokens.Length; i += batchLimit)
@@ -691,12 +743,88 @@ ws     ::= ([ \t\n] ws)?
     }
 
     /// <summary>
+    /// Normalizes chat message sequences so native GGUF Jinja/Llama-3/ChatML templates always receive
+    /// at most one top-level system prompt followed by strictly alternating user/assistant turns.
+    /// </summary>
+    public static List<ChatMessage> SanitizeChatMessages(IEnumerable<ChatMessage> rawMessages)
+    {
+        var systemParts = new List<string>();
+        var turns = new List<ChatMessage>();
+
+        foreach (var msg in rawMessages)
+        {
+            if (msg == null || string.IsNullOrWhiteSpace(msg.Content))
+                continue;
+
+            string role = (msg.Role ?? "user").Trim().ToLowerInvariant();
+            string content = msg.Content.Trim();
+
+            if (role == "system")
+            {
+                systemParts.Add(content);
+                continue;
+            }
+
+            if (role != "assistant" && role != "user")
+            {
+                role = "user";
+            }
+
+            // Ignore leading assistant UI greeting/status banners before the first actual user turn
+            if (turns.Count == 0 && role == "assistant")
+            {
+                continue;
+            }
+
+            if (turns.Count > 0 && string.Equals(turns[^1].Role, role, StringComparison.OrdinalIgnoreCase))
+            {
+                turns[^1] = new ChatMessage
+                {
+                    Role = role,
+                    Content = turns[^1].Content + "\n\n" + content
+                };
+            }
+            else
+            {
+                turns.Add(new ChatMessage { Role = role, Content = content });
+            }
+        }
+
+        // Ensure the final message before generation is from 'user'
+        while (turns.Count > 0 && string.Equals(turns[^1].Role, "assistant", StringComparison.OrdinalIgnoreCase))
+        {
+            turns.RemoveAt(turns.Count - 1);
+        }
+
+        var result = new List<ChatMessage>(turns.Count + 1);
+        if (systemParts.Count > 0)
+        {
+            result.Add(new ChatMessage
+            {
+                Role = "system",
+                Content = string.Join("\n\n", systemParts)
+            });
+        }
+
+        if (turns.Count == 0)
+        {
+            result.Add(new ChatMessage { Role = "user", Content = "Hello." });
+        }
+        else
+        {
+            result.AddRange(turns);
+        }
+
+        return result;
+    }
+
+    /// <summary>
     /// Formats chat messages into the exact model template (ported from ULlamaModel::BuildPrompt).
     /// Supports ChatML (Qwen), Gemma, Mistral, and Llama-3.
     /// </summary>
     private string BuildFormattedPrompt(LLMRequest request, AISettings? settings)
     {
-        var messages = new List<ChatMessage>();
+        var rawMessages = new List<ChatMessage>();
 
         bool callerHasSystem = request.Messages.Any(m =>
             string.Equals(m.Role, "system", StringComparison.OrdinalIgnoreCase));
@@ -708,17 +836,19 @@ ws     ::= ([ \t\n] ws)?
             {
                 sysText += "\n\nEnvironment Context:\n" + settings.EnvironmentContext;
             }
-            messages.Add(new ChatMessage { Role = "system", Content = sysText });
+            rawMessages.Add(new ChatMessage { Role = "system", Content = sysText });
         }
 
         if (request.Messages.Count > 0)
         {
-            messages.AddRange(request.Messages);
+            rawMessages.AddRange(request.Messages);
         }
         else if (!string.IsNullOrEmpty(request.Prompt))
         {
-            messages.Add(new ChatMessage { Role = "user", Content = request.Prompt });
+            rawMessages.Add(new ChatMessage { Role = "user", Content = request.Prompt });
         }
+
+        var messages = SanitizeChatMessages(rawMessages);
 
         // First try native GGUF llama_chat_apply_template if available
         string? nativeFormatted = TryFormatWithNativeTemplate(messages);

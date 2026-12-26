@@ -707,12 +707,50 @@ public sealed class ElementPickerBlockRequestRow
 
 
 /// <summary>One message in the interactive Spectra AI chat thread.</summary>
-public sealed class AiChatMessage
+public sealed class AiChatMessage : System.ComponentModel.INotifyPropertyChanged
 {
+    private string _messageText;
+    private string _engineBadgeText;
+
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
     public string SenderName { get; }
-    public string MessageText { get; set; }
+
+    public string MessageText
+    {
+        get => _messageText;
+        set
+        {
+            if (!string.Equals(_messageText, value, StringComparison.Ordinal))
+            {
+                _messageText = value;
+                PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(MessageText)));
+            }
+        }
+    }
+
+    public string EngineBadgeText
+    {
+        get => _engineBadgeText;
+        set
+        {
+            if (!string.Equals(_engineBadgeText, value, StringComparison.Ordinal))
+            {
+                _engineBadgeText = value;
+                PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(EngineBadgeText)));
+                PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(EngineBadgeVisibility)));
+            }
+        }
+    }
+
+    public System.Windows.Visibility EngineBadgeVisibility =>
+        string.IsNullOrWhiteSpace(_engineBadgeText)
+            ? System.Windows.Visibility.Collapsed
+            : System.Windows.Visibility.Visible;
+
     public string TimestampDisplay { get; }
     public bool IsUser { get; }
+    public bool IsSyntheticBanner { get; }
     public System.Windows.HorizontalAlignment BubbleAlignment => IsUser ? System.Windows.HorizontalAlignment.Right : System.Windows.HorizontalAlignment.Left;
     public System.Windows.Media.Brush BubbleBackground => IsUser
         ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x16, 0x2A, 0x48))
@@ -724,11 +762,13 @@ public sealed class AiChatMessage
         ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x22, 0xE8, 0xFF))
         : new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x00, 0xE6, 0x76));
 
-    public AiChatMessage(string senderName, string text, bool isUser)
+    public AiChatMessage(string senderName, string text, bool isUser, bool isSyntheticBanner = false, string engineBadgeText = "")
     {
         SenderName = senderName;
-        MessageText = text;
+        _messageText = text;
+        _engineBadgeText = engineBadgeText;
         IsUser = isUser;
+        IsSyntheticBanner = isSyntheticBanner;
         TimestampDisplay = DateTime.Now.ToString("HH:mm:ss");
     }
 }

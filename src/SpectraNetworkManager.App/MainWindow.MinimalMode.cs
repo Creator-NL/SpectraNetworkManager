@@ -9,7 +9,6 @@ namespace SpectraNetworkManager.Ui;
 public partial class MainWindow
 {
     private bool _suppressMinimalModeUiEvents;
-    private DateTimeOffset _lastManualMinimalDisableUtc = DateTimeOffset.MinValue;
 
     private bool IsMinimalModeActive => _appSettings.Settings.MinimalModeEnabled;
 
@@ -289,7 +288,10 @@ public partial class MainWindow
 
         if (MinimalPopupSummaryText != null)
         {
-            MinimalPopupSummaryText.Text = $"Minimal Profile: {vramLabel} • {activeSummary}";
+            string guardNote = (!isMinimal && s.MinimalAutoEnableOnHeavyTraining && s.MinimalManualOverridePaused)
+                ? " • Smart Training Guard paused (Minimal Mode turned off manually)"
+                : string.Empty;
+            MinimalPopupSummaryText.Text = $"Minimal Profile: {vramLabel} • {activeSummary}{guardNote}";
         }
 
         if (TrafficMinimalPausedBanner != null)
@@ -303,12 +305,14 @@ public partial class MainWindow
     private void OnMinimalModeToggleClick(object sender, RoutedEventArgs e)
     {
         bool nextState = !_appSettings.Settings.MinimalModeEnabled;
-        if (!nextState)
-        {
-            _lastManualMinimalDisableUtc = DateTimeOffset.UtcNow;
-        }
 
-        _appSettings.Save(_appSettings.Settings with { MinimalModeEnabled = nextState });
+        // When turned OFF by hand, latch MinimalManualOverridePaused = true permanently so Smart Training Guard
+        // never turns Minimal Mode back ON behind the user's back; clear the latch when turned ON manually.
+        _appSettings.Save(_appSettings.Settings with
+        {
+            MinimalModeEnabled = nextState,
+            MinimalManualOverridePaused = !nextState
+        });
         ApplyMinimalModeState(unloadDisallowedModels: nextState);
 
         if (nextState)
@@ -324,9 +328,9 @@ public partial class MainWindow
         else
         {
             _sentinelCoordinator?.EmitMinimalModeLifecycleTrace(
-                "⚡ MINIMAL MODE DISABLED",
-                "Restored full SpectraNetworkManager telemetry, scanners, and normal Sentinel operation.");
-            StatusText.Text = "⚡ Minimal Mode DISABLED — Restored full monitoring and AI capabilities.";
+                "⚡ MINIMAL MODE DISABLED (MANUAL OVERRIDE ACTIVE)",
+                "Minimal Mode turned off manually — Smart Training Guard auto-trigger will stay paused until you re-enable Minimal Mode.");
+            StatusText.Text = "⚡ Minimal Mode DISABLED — Will stay OFF until you re-enable it manually.";
         }
     }
 
@@ -368,6 +372,8 @@ public partial class MainWindow
 
         bool small1BOnly = MinimalAiSmall1BRadio?.IsChecked == true;
         bool allowAll = MinimalAiAllowAllRadio?.IsChecked == true;
+        bool autoGuardChecked = MinimalAutoTrainingGuardCheck?.IsChecked == true;
+        bool reArmedGuard = !_appSettings.Settings.MinimalAutoEnableOnHeavyTraining && autoGuardChecked;
 
         var updated = _appSettings.Settings with
         {
@@ -379,7 +385,8 @@ public partial class MainWindow
             MinimalKeepEtwTracingActive = MinimalKeepEtwCheck?.IsChecked == true,
             MinimalKeepSysMonPollingActive = MinimalKeepSysMonCheck?.IsChecked == true,
             MinimalKeepFastUiPollingActive = MinimalKeepFastUiCheck?.IsChecked == true,
-            MinimalAutoEnableOnHeavyTraining = MinimalAutoTrainingGuardCheck?.IsChecked == true
+            MinimalAutoEnableOnHeavyTraining = autoGuardChecked,
+            MinimalManualOverridePaused = reArmedGuard ? false : _appSettings.Settings.MinimalManualOverridePaused
         };
 
         _appSettings.Save(updated);
@@ -391,6 +398,7 @@ public partial class MainWindow
         var updated = _appSettings.Settings with
         {
             MinimalModeEnabled = true,
+            MinimalManualOverridePaused = false,
             MinimalAllowAiModelLoading = false,
             MinimalAllowOnlySmall1BModel = false,
             MinimalKeepSentinelDeterministicActive = false,
@@ -411,6 +419,7 @@ public partial class MainWindow
         var updated = _appSettings.Settings with
         {
             MinimalModeEnabled = true,
+            MinimalManualOverridePaused = false,
             MinimalAllowAiModelLoading = false,
             MinimalAllowOnlySmall1BModel = false,
             MinimalKeepSentinelDeterministicActive = true,
@@ -431,6 +440,7 @@ public partial class MainWindow
         var updated = _appSettings.Settings with
         {
             MinimalModeEnabled = true,
+            MinimalManualOverridePaused = false,
             MinimalAllowAiModelLoading = false,
             MinimalAllowOnlySmall1BModel = true,
             MinimalKeepSentinelDeterministicActive = true,
@@ -483,11 +493,7 @@ public partial class MainWindow
     private void CheckSmartTrainingGuardOnTick()
     {
         var s = _appSettings.Settings;
-        if (!s.MinimalAutoEnableOnHeavyTraining || s.MinimalModeEnabled)
-            return;
-
-        // Respect manual disable for 5 minutes so the user can override if desired
-        if ((DateTimeOffset.UtcNow - _lastManualMinimalDisableUtc).TotalMinutes < 5)
+        if (!s.MinimalAutoEnableOnHeavyTraining || s.MinimalModeEnabled || s.MinimalManualOverridePaused)
             return;
 
         try
@@ -525,18 +531,24 @@ public partial class MainWindow
 
             if (detectedName != null)
             {
-                _appSettings.Save(s with
+                // Preserve the user's configured Minimal AI Policy (e.g., 1B Model Only vs 0 MB VRAM Lock)
+                var updated = s with
                 {
-                    MinimalModeEnabled = true,
-                    MinimalAllowAiModelLoading = false,
-                    MinimalAllowOnlySmall1BModel = false
-                });
+                    MinimalModeEnabled = true
+                };
+                _appSettings.Save(updated);
                 SyncMinimalModeCheckboxesFromSettings();
                 ApplyMinimalModeState(unloadDisallowedModels: true);
+                string policyLabel = updated.GetEffectiveMinimalAiPolicy() switch
+                {
+                    MinimalAiModelPolicy.Small1BOnly => "1B Model Only (14B unloaded)",
+                    MinimalAiModelPolicy.AllowAll => "Custom Minimal Profile",
+                    _ => "0 MB GPU VRAM Lock"
+                };
                 _sentinelCoordinator?.EmitMinimalModeLifecycleTrace(
                     "⚡ SMART TRAINING GUARD AUTO-ENABLED MINIMAL MODE",
-                    $"Detected heavy model training runtime {detectedName} using {detectedGb:F1} GB RAM -> Locked Spectra AI to 0 MB GPU VRAM.");
-                StatusText.Text = $"⚡ Smart Training Guard: Auto-enabled Minimal Mode (0 MB VRAM) because {detectedName} is using {detectedGb:F1} GB RAM.";
+                    $"Detected heavy model training runtime {detectedName} using {detectedGb:F1} GB RAM -> Activated Minimal Mode ({policyLabel}).");
+                StatusText.Text = $"⚡ Smart Training Guard: Auto-enabled Minimal Mode ({policyLabel}) because {detectedName} is using {detectedGb:F1} GB RAM.";
             }
         }
         catch { }

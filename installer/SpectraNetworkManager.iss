@@ -3,7 +3,7 @@
 ; Biohazard Corp / Creator-NL
 
 #define MyAppName "SpectraNetworkManager"
-#define MyAppVersion "2.6.0"
+#define MyAppVersion "2.6.5"
 #define MyAppPublisher "Biohazard Corp / Creator-NL"
 #define MyAppURL "https://github.com/Creator-NL/SpectraNetworkManager"
 #define MyAppExeName "SpectraNetworkManager.exe"
@@ -42,7 +42,19 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "runonstartup"; Description: "Start SpectraNetworkManager GUI automatically when you sign in to Windows"; GroupDescription: "Startup Options:"; Flags: unchecked
-Name: "cleaninstall"; Description: "Clean install — reset previous rules, settings, learned Sentinel baselines, and history (downloaded GGUF AI models are kept)"; GroupDescription: "Clean Install Options:"; Flags: unchecked
+Name: "cleaninstall"; Description: "Clean install — reset previous rules, settings, learned Sentinel baselines, and history (downloaded GGUF AI models are kept)"; GroupDescription: "Clean Install Options:"; Flags: unchecked dontinheritcheck
+
+[InstallDelete]
+; Remove obsolete pre-v2.6.5 root-level native llama/ggml DLLs so {app}\Engine\* binaries are never shadowed
+Type: files; Name: "{app}\ggml*.dll"
+Type: files; Name: "{app}\llama.dll"
+Type: files; Name: "{app}\mtmd.dll"
+Type: files; Name: "{app}\llama-server.exe"
+; Remove legacy pre-v2.6.5 monolithic extension files & older signed .xpi packages before deploying v2.6.5
+Type: files; Name: "{app}\extensions\spectra-browser-guard\content.js"
+Type: files; Name: "{app}\extensions\spectra-browser-guard\spectra-browser-guard.xpi"
+Type: files; Name: "{app}\extensions\spectra-browser-guard\spectra-browser-guard*.zip"
+Type: files; Name: "{app}\extensions\spectra-browser-guard\dist\*.xpi"
 
 [Files]
 ; GUI Application published binaries
@@ -88,7 +100,7 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 
 [UninstallRun]
 ; 1. Safety First: Revert all SpectraNetworkManager firewall rules, strict mode, and DNS settings back to Windows defaults before removing files
-Filename: "{app}\{#MyAppExeName}"; Parameters: "--safe"; RunOnceId: "SpectraNetworkManagerSafeRevert"; StatusMsg: "Restoring Windows Firewall rules and system DNS settings to defaults..."; Flags: runhidden
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--safe --silent"; RunOnceId: "SpectraNetworkManagerSafeRevert"; StatusMsg: "Restoring Windows Firewall rules and system DNS settings to defaults..."; Flags: runhidden
 ; 2. Stop and unregister SpectraNetworkManager.Engine service
 Filename: "{app}\engine\{#MyEngineExeName}"; Parameters: "--uninstall"; RunOnceId: "SpectraNetworkManagerEngineUninstall"; StatusMsg: "Stopping and unregistering SpectraNetworkManager Engine service..."; Flags: runhidden
 ; 3. Remove HTTP.SYS URL reservation
@@ -174,9 +186,25 @@ end;
 
 function IsCleanInstallSelected(): Boolean;
 begin
-  Result := WizardIsTaskSelected('cleaninstall') or (ExpandConstant('{param:CLEANINSTALL|0}') = '1');
-  if HasExistingInstall and (UpgradePage <> nil) and (UpgradePage.SelectedValueIndex = 1) then
+  if ExpandConstant('{param:CLEANINSTALL|0}') = '1' then
+  begin
     Result := True;
+    Exit;
+  end;
+
+  if HasExistingInstall and (UpgradePage <> nil) then
+  begin
+    if UpgradePage.SelectedValueIndex = 0 then
+      Result := False
+    else if UpgradePage.SelectedValueIndex = 1 then
+      Result := True
+    else
+      Result := WizardIsTaskSelected('cleaninstall');
+  end
+  else
+  begin
+    Result := WizardIsTaskSelected('cleaninstall');
+  end;
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
@@ -266,7 +294,7 @@ begin
 
   // Revert Strict Mode, Windows Firewall rules, and system DNS settings before wiping state files
   if FileExists(ExistingExe) then
-    Exec(ExistingExe, '--safe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec(ExistingExe, '--safe --silent', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 
   CleanAllIfeoQuarantineLockouts();
 

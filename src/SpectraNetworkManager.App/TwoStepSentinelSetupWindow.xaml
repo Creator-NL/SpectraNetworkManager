@@ -116,7 +116,13 @@
                         <TextBlock Text="Specialist Standby Sleep Timer (Dynamic VRAM)" FontWeight="SemiBold" FontSize="11" Foreground="{StaticResource Text}" Margin="0,0,0,3"/>
                         <ComboBox x:Name="SleepTimeoutCombo" Height="26" FontFamily="Consolas" FontSize="11" Margin="0,0,0,4"
                                   ToolTip="How long the 14B Specialist model remains in VRAM after an investigation before dropping back to 0 MB VRAM."/>
-                        <TextBlock Text="Automatically frees GPU VRAM after inactivity so your graphics card stays cold and quiet." FontSize="10" Foreground="{StaticResource Muted}"/>
+                        <TextBlock Text="Automatically frees GPU VRAM after inactivity so your graphics card stays cold and quiet." FontSize="10" Foreground="{StaticResource Muted}" Margin="0,0,0,12"/>
+
+                        <!-- Compute / Memory Target Selector (Auto vs CPU System RAM vs GPU VRAM) -->
+                        <TextBlock Text="Compute &amp; Memory Target (RTX GPU VRAM vs Laptop Normal RAM)" FontWeight="SemiBold" FontSize="11" Foreground="{StaticResource Text}" Margin="0,0,0,3"/>
+                        <ComboBox x:Name="ComputeDeviceCombo" Height="26" FontFamily="Consolas" FontSize="11" Margin="0,0,0,4"
+                                  ToolTip="Choose Auto (uses NVIDIA CUDA GPU if present, or CPU System RAM automatically on non-RTX laptops), or force CPU / Normal RAM Only (0 VRAM)."/>
+                        <TextBlock Text="Non-RTX laptops automatically run GGUF models in normal System RAM via ggml-cpu.dll." FontSize="10" Foreground="{StaticResource Muted}"/>
                     </StackPanel>
                 </Border>
             </StackPanel>

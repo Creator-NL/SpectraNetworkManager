@@ -16,6 +16,7 @@ public class LlamaEngine : ILLMEngine, IDisposable
 {
     private readonly NativeLlamaBackend _nativeBackend;
     private readonly Timer _idleWatchdogTimer;
+    private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
     private DateTime _lastActivityUtc = DateTime.UtcNow;
     private int _activeGenerations;
     private int _unloadingIdle;
@@ -49,6 +50,7 @@ public class LlamaEngine : ILLMEngine, IDisposable
     public string CurrentModelName => string.IsNullOrEmpty(CurrentModelPath) ? "None" : Path.GetFileName(CurrentModelPath);
     public int CurrentGpuLayers => _nativeBackend.CurrentGpuLayers;
     public string OffloadedLayersReport => _nativeBackend.OffloadedLayersReport;
+    public string LastLoadError => _nativeBackend.LastLoadError;
     public int CurrentContextLength => _nativeBackend.CurrentContextLength;
 
     public event Action<string>? OnLogReceived;
@@ -74,21 +76,42 @@ public class LlamaEngine : ILLMEngine, IDisposable
         _lastActivityUtc = DateTime.UtcNow;
     }
 
-    private async void CheckIdleTimeoutCallback(object? state)
+    private void CheckIdleTimeoutCallback(object? state)
+    {
+        _ = CheckIdleTimeoutAsync();
+    }
+
+    private async Task CheckIdleTimeoutAsync()
     {
         if (Interlocked.CompareExchange(ref _unloadingIdle, 1, 0) != 0)
             return;
 
         try
         {
-            if (!IsLoaded || !DynamicVramEnabled || IdleTimeoutMinutes <= 0 || _activeGenerations > 0)
+            if (!IsLoaded || !DynamicVramEnabled || IdleTimeoutMinutes <= 0 || Volatile.Read(ref _activeGenerations) > 0)
             {
                 return;
             }
 
             var idleDuration = DateTime.UtcNow - _lastActivityUtc;
-            if (idleDuration >= TimeSpan.FromMinutes(IdleTimeoutMinutes))
+            if (idleDuration < TimeSpan.FromMinutes(IdleTimeoutMinutes))
             {
+                return;
+            }
+
+            if (!await _lifecycleLock.WaitAsync(0).ConfigureAwait(false))
+            {
+                return;
+            }
+
+            try
+            {
+                if (!IsLoaded || !DynamicVramEnabled || IdleTimeoutMinutes <= 0 || Volatile.Read(ref _activeGenerations) > 0)
+                    return;
+
+                if ((DateTime.UtcNow - _lastActivityUtc) < TimeSpan.FromMinutes(IdleTimeoutMinutes))
+                    return;
+
                 var modelPath = CurrentModelPath;
                 var modelName = CurrentModelName;
                 var gpuLayers = CurrentGpuLayers;
@@ -99,13 +122,18 @@ public class LlamaEngine : ILLMEngine, IDisposable
                 _standbyContextLength = ctxLen;
                 _isStandby = true;
 
-                await _nativeBackend.UnloadModelAsync();
+                await _nativeBackend.UnloadModelAsync().ConfigureAwait(false);
                 OnLogReceived?.Invoke($"[DYNAMIC VRAM] Model '{modelName}' auto-unloaded after {IdleTimeoutMinutes}m of inactivity. Native GPU VRAM freed (Standby mode — will auto-wake on next prompt).");
                 OnStatusChanged?.Invoke(false);
             }
+            finally
+            {
+                _lifecycleLock.Release();
+            }
         }
-        catch
+        catch (Exception ex)
         {
+            OnLogReceived?.Invoke($"[DYNAMIC VRAM WARNING] Idle watchdog error: {ex.Message}");
         }
         finally
         {
@@ -116,25 +144,41 @@ public class LlamaEngine : ILLMEngine, IDisposable
     public async Task<bool> LoadModelAsync(string modelPath, int gpuLayers = 99, int contextLength = 8192, CancellationToken ct = default)
     {
         TouchActivity();
-        var success = await _nativeBackend.LoadModelAsync(modelPath, gpuLayers, contextLength, ct);
-        if (success)
+        await _lifecycleLock.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            _standbyModelPath = modelPath;
-            _standbyGpuLayers = gpuLayers;
-            _standbyContextLength = contextLength;
-            _isStandby = false;
-            TouchActivity();
+            var success = await _nativeBackend.LoadModelAsync(modelPath, gpuLayers, contextLength, ct).ConfigureAwait(false);
+            if (success)
+            {
+                _standbyModelPath = modelPath;
+                _standbyGpuLayers = gpuLayers;
+                _standbyContextLength = contextLength;
+                _isStandby = false;
+                TouchActivity();
+            }
+            OnStatusChanged?.Invoke(success);
+            return success;
         }
-        OnStatusChanged?.Invoke(success);
-        return success;
+        finally
+        {
+            _lifecycleLock.Release();
+        }
     }
 
     public async Task<bool> UnloadModelAsync()
     {
-        _isStandby = false;
-        await _nativeBackend.UnloadModelAsync();
-        OnStatusChanged?.Invoke(false);
-        return true;
+        await _lifecycleLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            _isStandby = false;
+            await _nativeBackend.UnloadModelAsync().ConfigureAwait(false);
+            OnStatusChanged?.Invoke(false);
+            return true;
+        }
+        finally
+        {
+            _lifecycleLock.Release();
+        }
     }
 
     public void AbortInference()
@@ -224,6 +268,7 @@ public class LlamaEngine : ILLMEngine, IDisposable
     {
         try { _idleWatchdogTimer.Dispose(); } catch { }
         try { _nativeBackend.Dispose(); } catch { }
+        try { _lifecycleLock.Dispose(); } catch { }
         GC.SuppressFinalize(this);
     }
 }

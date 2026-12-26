@@ -91,7 +91,7 @@ public class MCPRegistry : IMCPRegistry
                             serverInfo = new
                             {
                                 name = "SpectraGravity",
-                                version = "2.6.0"
+                                version = "2.6.5"
                             }
                         }
                     };
