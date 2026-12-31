@@ -55,6 +55,16 @@ public sealed record AppSettings
     public bool MinimalAllowOnlySmall1BModel { get; init; }
     public bool MinimalManualOverridePaused { get; init; }
 
+    // Persisted UI Window Geometry & Layout Preferences
+    public double? WindowLeft { get; init; }
+    public double? WindowTop { get; init; }
+    public double? WindowWidth { get; init; }
+    public double? WindowHeight { get; init; }
+    public bool WindowMaximized { get; init; }
+    public bool DnsSidebarCollapsed { get; init; }
+    /// <summary>Window header chrome style: "Borderless" (default), "AutoHide", or "Standard".</summary>
+    public string WindowHeaderMode { get; init; } = "Borderless";
+
     public MinimalAiModelPolicy GetEffectiveMinimalAiPolicy()
     {
         if (!MinimalModeEnabled) return MinimalAiModelPolicy.AllowAll;

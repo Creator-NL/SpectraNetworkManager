@@ -16,6 +16,7 @@ public partial class NetworkPromptToastWindow : Window
     private string? _currentReverseDns;
 
     public event Action<ProgramSummary>? AllowRequested;
+    public event Action<ProgramSummary, TimeSpan?>? AllowSessionRequested;
     public event Action<ProgramSummary>? BlockRequested;
     public event Action<ProgramSummary>? TrustRequested;
     public event Action<ProgramSummary>? LaterRequested;
@@ -77,6 +78,7 @@ public partial class NetworkPromptToastWindow : Window
         Field2LabelText.Text = "Signer: ";
         AllowButton.Content = "🛡️ Allow";
         BlockButton.Content = "🚫 Block";
+        SessionAllowSplitBorder.Visibility = Visibility.Visible;
 
         ProgramNameText.Text = program.Name;
         ProgramPathText.Text = program.Path ?? "(Unknown path)";
@@ -199,6 +201,7 @@ public partial class NetworkPromptToastWindow : Window
         }
 
         TrustButton.Visibility = Visibility.Collapsed;
+        SessionAllowSplitBorder.Visibility = Visibility.Collapsed;
         AllowButton.Content = decision.ActionTaken is SentinelActionKind.SuspendFirstAndAsk or SentinelActionKind.QuarantineAndFreeze
             ? "▶ Resume & Trust"
             : "✔ Allow & Trust";
@@ -225,6 +228,35 @@ public partial class NetworkPromptToastWindow : Window
         if (_currentProgram != null)
         {
             AllowRequested?.Invoke(_currentProgram);
+        }
+    }
+
+    private void OnAllowSessionClick(object sender, RoutedEventArgs e)
+    {
+        if (_currentProgram != null && _currentSentinelDecision == null)
+        {
+            AllowSessionRequested?.Invoke(_currentProgram, null);
+        }
+    }
+
+    private void OnOpenTimedMenuClick(object sender, RoutedEventArgs e)
+    {
+        if (AllowTimedMenuButton.ContextMenu is { } menu)
+        {
+            menu.PlacementTarget = AllowTimedMenuButton;
+            menu.IsOpen = true;
+        }
+    }
+
+    private void OnAllowTimedMinutesClick(object sender, RoutedEventArgs e)
+    {
+        if (_currentProgram == null || _currentSentinelDecision != null) return;
+        if (sender is System.Windows.Controls.MenuItem mi &&
+            mi.Tag is string tag &&
+            int.TryParse(tag, out int mins) &&
+            mins > 0)
+        {
+            AllowSessionRequested?.Invoke(_currentProgram, TimeSpan.FromMinutes(mins));
         }
     }
 

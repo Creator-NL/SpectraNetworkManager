@@ -31,7 +31,8 @@
                     <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10,8" Margin="0,0,0,8">
                         <DockPanel LastChildFill="True">
                             <TextBlock x:Name="DnsHistorySizeText" DockPanel.Dock="Right" Text="0 MB" FontWeight="Bold" Foreground="{StaticResource Amber}" VerticalAlignment="Center"/>
-                            <CheckBox x:Name="CleanDnsHistoryCheck" IsChecked="True" VerticalAlignment="Center">
+                            <CheckBox x:Name="CleanDnsHistoryCheck" IsChecked="True" VerticalAlignment="Center"
+                                      ToolTip="Wipes past DNS lookup records from dns-history.db while keeping all your blocklists and custom rules intact.">
                                 <StackPanel Margin="6,0,0,0">
                                     <TextBlock Text="DNS Query History (dns-history.db)" FontWeight="SemiBold" FontSize="12"/>
                                     <TextBlock Text="Local database of all captured domain lookups and blocklist hits." FontSize="10" Foreground="{StaticResource Muted}"/>
@@ -43,7 +44,8 @@
                     <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10,8" Margin="0,0,0,8">
                         <DockPanel LastChildFill="True">
                             <TextBlock x:Name="NetworkHistorySizeText" DockPanel.Dock="Right" Text="0 MB" FontWeight="Bold" Foreground="{StaticResource Amber}" VerticalAlignment="Center"/>
-                            <CheckBox x:Name="CleanNetworkHistoryCheck" IsChecked="True" VerticalAlignment="Center">
+                            <CheckBox x:Name="CleanNetworkHistoryCheck" IsChecked="True" VerticalAlignment="Center"
+                                      ToolTip="Erases historical socket &amp; Top Talker bandwidth logs from network-history.db without changing any firewall rules.">
                                 <StackPanel Margin="6,0,0,0">
                                     <TextBlock Text="Network Traffic &amp; Socket History (network-history.db)" FontWeight="SemiBold" FontSize="12"/>
                                     <TextBlock Text="Long-term per-process bandwidth samples and remote IP connection logs." FontSize="10" Foreground="{StaticResource Muted}"/>
@@ -55,7 +57,8 @@
                     <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10,8" Margin="0,0,0,8">
                         <DockPanel LastChildFill="True">
                             <TextBlock x:Name="AiHistorySizeText" DockPanel.Dock="Right" Text="0 MB" FontWeight="Bold" Foreground="{StaticResource Amber}" VerticalAlignment="Center"/>
-                            <CheckBox x:Name="CleanAiHistoryCheck" IsChecked="True" VerticalAlignment="Center">
+                            <CheckBox x:Name="CleanAiHistoryCheck" IsChecked="True" VerticalAlignment="Center"
+                                      ToolTip="Clears saved past Spectra AI investigation reports to free space or reset investigation history.">
                                 <StackPanel Margin="6,0,0,0">
                                     <TextBlock Text="Spectra AI Threat Investigation Cache" FontWeight="SemiBold" FontSize="12"/>
                                     <TextBlock Text="Cached AI threat assessments, VirusTotal reports, and heuristic summaries." FontSize="10" Foreground="{StaticResource Muted}"/>
@@ -67,7 +70,8 @@
                     <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10,8" Margin="0,0,0,14">
                         <DockPanel LastChildFill="True">
                             <TextBlock x:Name="LogFilesSizeText" DockPanel.Dock="Right" Text="0 MB" FontWeight="Bold" Foreground="{StaticResource Amber}" VerticalAlignment="Center"/>
-                            <CheckBox x:Name="CleanLogsCheck" IsChecked="True" VerticalAlignment="Center">
+                            <CheckBox x:Name="CleanLogsCheck" IsChecked="True" VerticalAlignment="Center"
+                                      ToolTip="Deletes diagnostic log files and temporary update installers. Safe to clean anytime.">
                                 <StackPanel Margin="6,0,0,0">
                                     <TextBlock Text="Temporary Logs &amp; Update Download Caches" FontWeight="SemiBold" FontSize="12"/>
                                     <TextBlock Text="Application logs, temporary installer files, and crash dumps." FontSize="10" Foreground="{StaticResource Muted}"/>
@@ -79,7 +83,8 @@
                     <TextBlock Text="RULES &amp; VAULT (PRESERVED BY DEFAULT)" FontSize="11" FontWeight="Bold" Foreground="{StaticResource Magenta}" Margin="0,0,0,8" FontFamily="Bahnschrift"/>
 
                     <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10,8" Margin="0,0,0,8">
-                        <CheckBox x:Name="CleanCustomRulesCheck" IsChecked="False" VerticalAlignment="Center">
+                        <CheckBox x:Name="CleanCustomRulesCheck" IsChecked="False" VerticalAlignment="Center"
+                                  ToolTip="Caution: Permanently erases all personal DNS Always-Block/Always-Allow rules and TV/Mobile client groups.">
                             <StackPanel Margin="6,0,0,0">
                                 <TextBlock Text="Custom DNS Rules &amp; Client Groups" FontWeight="SemiBold" FontSize="12" Foreground="{StaticResource Text}"/>
                                 <TextBlock Text="⚠️ Warning: Erases all custom block/allow rules and TV/mobile group assignments." FontSize="10" Foreground="{StaticResource Amber}"/>
@@ -88,7 +93,8 @@
                     </Border>
 
                     <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Padding="10,8">
-                        <CheckBox x:Name="CleanQuarantineCheck" IsChecked="False" VerticalAlignment="Center">
+                        <CheckBox x:Name="CleanQuarantineCheck" IsChecked="False" VerticalAlignment="Center"
+                                  ToolTip="Caution: Permanently deletes all quarantined binaries inside the Vault so they can no longer be restored.">
                             <StackPanel Margin="6,0,0,0">
                                 <TextBlock Text="Quarantine Vault Contents" FontWeight="SemiBold" FontSize="12" Foreground="{StaticResource Text}"/>
                                 <TextBlock Text="⚠️ Warning: Permanently deletes all files currently held in the Quarantine Vault." FontSize="10" Foreground="{StaticResource Magenta}"/>
@@ -102,8 +108,10 @@
         <!-- Footer -->
         <DockPanel Grid.Row="2" Margin="0,12,0,0" LastChildFill="True">
             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
-                <Button Content="🧹 Clean Selected Data" Click="OnExecuteCleanClick" Padding="14,5" FontWeight="SemiBold" Foreground="{StaticResource Cyan}" Margin="0,0,8,0"/>
-                <Button Content="Cancel" Click="OnCancelClick" Padding="12,5" Foreground="{StaticResource Text}"/>
+                <Button Content="🧹 Clean Selected Data" Click="OnExecuteCleanClick" Padding="14,5" FontWeight="SemiBold" Foreground="{StaticResource Cyan}" Margin="0,0,8,0"
+                        ToolTip="Permanently delete only the ticked data stores above."/>
+                <Button Content="Cancel" Click="OnCancelClick" Padding="12,5" Foreground="{StaticResource Text}"
+                        ToolTip="Close without deleting any stored data (Esc)."/>
             </StackPanel>
             <TextBlock x:Name="CleanStatusText" Text="Select data stores to clean." VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource Text}" TextTrimming="CharacterEllipsis"/>
         </DockPanel>

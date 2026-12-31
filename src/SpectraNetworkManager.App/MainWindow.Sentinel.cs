@@ -1073,6 +1073,8 @@ public partial class MainWindow
         }
         if (ProgramsTab?.IsChecked == true)
         {
+            if (ProgramsSubTabControlledInstall?.IsChecked == true) return "ControlledInstall";
+            if (ProgramsSubTabControlledUninstall?.IsChecked == true) return "ControlledUninstall";
             return ProgramsSubTabStartup?.IsChecked == true ? "Startup" : "Programs";
         }
         if (RulesTab?.IsChecked == true)
@@ -1121,6 +1123,14 @@ public partial class MainWindow
                 ProgramsTab.IsChecked = true;
                 if (ProgramsSubTabStartup != null) ProgramsSubTabStartup.IsChecked = true;
                 RefreshStartupItems();
+                break;
+            case "ControlledInstall":
+                ProgramsTab.IsChecked = true;
+                if (ProgramsSubTabControlledInstall != null) ProgramsSubTabControlledInstall.IsChecked = true;
+                break;
+            case "ControlledUninstall":
+                ProgramsTab.IsChecked = true;
+                if (ProgramsSubTabControlledUninstall != null) ProgramsSubTabControlledUninstall.IsChecked = true;
                 break;
             case "Traffic":
                 ConnectionsTab.IsChecked = true;

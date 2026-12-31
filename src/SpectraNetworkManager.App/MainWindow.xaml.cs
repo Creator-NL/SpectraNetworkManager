@@ -178,10 +178,12 @@ public partial class MainWindow : Window
         InitPacketCaptureInterfaces();
         InitTvMobileAndBrowserGuardUi();
         InitControlledInstallUi();
+        InitControlledUninstallUi();
         InitThreatHunting();
         InitAutonomousSentinel();
         _downloadLimiter = new DownloadRateLimiter(_etw, pid => _suspendController?.IsSuspendedBySentinel(pid) == true);
         InitMinimalMode();
+        InitUxErgonomics();
         DataContext = this;
         AiChatMessages.Add(new AiChatMessage("Spectra AI", "Hello! I am your Spectra AI security assistant. You can ask me questions about any inspected program, network telemetry, suspicious processes, or general security recommendations.", isUser: false, isSyntheticBanner: true));
         DnsAdaptersList.ItemsSource = DnsAdapters;
@@ -218,6 +220,7 @@ public partial class MainWindow : Window
 
         _promptToast = new NetworkPromptToastWindow();
         _promptToast.AllowRequested += OnToastAllow;
+        _promptToast.AllowSessionRequested += OnToastAllowSession;
         _promptToast.BlockRequested += OnToastBlock;
         _promptToast.TrustRequested += OnToastTrust;
         _promptToast.LaterRequested += OnToastLater;
@@ -250,6 +253,11 @@ public partial class MainWindow : Window
             _dhcpServer?.Dispose();
             DisposeAutonomousSentinel();
             DisposeControlledInstall();
+            DisposeControlledUninstall();
+            DisposeDnsPopups();
+            DisposeUxErgonomics();
+            DisposeSessionAllows();
+            DisposeStrictHistory();
             _aiDb.Dispose();
         };
 
@@ -278,6 +286,8 @@ public partial class MainWindow : Window
 
             await TryConnectEngineAsync();
             await RecoverStrictStateAsync();
+            RefreshStrictHistoryView();
+            if (_isAdmin) _ = SyncStrictHistoryFromSecurityLogAsync(userInitiated: false);
             await RecoverDnsSwitchStateAsync();
             LoadDnsSettingsIntoUi();
             if (_sink.Settings.AutoStart) await StartDnsAsync();
@@ -521,6 +531,7 @@ public partial class MainWindow : Window
         }
 
         RecordControlledInstallConnections(tick.Connections);
+        RecordControlledUninstallConnections(tick.Connections);
 
         foreach (var conn in tick.Connections)
         {
@@ -661,8 +672,7 @@ public partial class MainWindow : Window
         int listening = Rows.Count(r => r.StateValue == ConnectionState.Listen);
         int processes = Rows.Select(r => r.Pid).Distinct().Count();
         int undecided = Programs.Count(p => p.IsNew);
-        string strict = StrictActive ? "STRICT MODE ON  |  " : "";
-        StatusText.Text = $"{strict}{Rows.Count} entries  |  {established} established  |  {listening} listening  |  {processes} processes  |  {undecided} programs without a decision";
+        UpdateInteractiveStatusBar(Rows.Count, established, listening, processes, undecided);
     }
 
     // ---- programs view ---------------------------------------------------------------------
@@ -703,7 +713,8 @@ public partial class MainWindow : Window
         var rule = _rules.Find(path);
         var signature = string.IsNullOrEmpty(path) ? null : _signatures.TryGet(path);
         bool publisherTrusted = signature?.Publisher is string publisher && _rules.IsTrustedPublisher(publisher);
-        return new ProgramStanding(rule, signature, publisherTrusted);
+        var sessionAllow = _sessionAllows.TryGetActive(path);
+        return new ProgramStanding(rule, signature, publisherTrusted, sessionAllow);
     }
 
     private void OnSignatureVerified(string path, SignatureInfo info)
@@ -785,6 +796,7 @@ public partial class MainWindow : Window
 
     private void EnqueueAsk(ProgramSummary s)
     {
+        RecordAskPromptInHistory(s);
         if (!_askQueued.Add(s.Path!)) return;
         _askQueue.Enqueue(s);
         ShowNextAsk();
@@ -1002,10 +1014,20 @@ public partial class MainWindow : Window
         ShowNextAsk();
     }
 
+    private void ResetPromptTrackingFor(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        _askQueued.Remove(path);
+        _strictSeen.Remove(path);
+        _allowEnsured.Remove(path);
+        _strictAwaiting.Remove(path);
+    }
+
     private void OnAskAllow(object sender, RoutedEventArgs e)
     {
         if (_askCurrent?.Path is not string path) return;
         if (!TryAllow(path, _askCurrent.Name, existing: null)) return;
+        _askQueued.Remove(path);
         _askCurrent = null;
         AfterDecision();
     }
@@ -1014,12 +1036,14 @@ public partial class MainWindow : Window
     {
         if (_askCurrent?.Path is not string path) return;
         if (!TryBlock(path, _askCurrent.Name)) return;
+        _askQueued.Remove(path);
         _askCurrent = null;
         AfterDecision();
     }
 
     private void OnAskLater(object sender, RoutedEventArgs e)
     {
+        if (_askCurrent?.Path is string path) _askQueued.Remove(path);
         _askCurrent = null;
         ShowNextAsk();
     }
@@ -1028,6 +1052,7 @@ public partial class MainWindow : Window
     {
         if (_askCurrent?.Path is not string path) return;
         if (!TryTrustPublisher(StandingOf(path).Signature)) return;
+        _askQueued.Remove(path);
         _askCurrent = null;
         AfterDecision();
     }
@@ -1076,6 +1101,7 @@ public partial class MainWindow : Window
     {
         if (s.Path is not string path) return;
         TryAllow(path, s.Name, existing: null);
+        _askQueued.Remove(path);
         if (_askCurrent?.Path == path)
         {
             _askCurrent = null;
@@ -1087,6 +1113,7 @@ public partial class MainWindow : Window
     {
         if (s.Path is not string path) return;
         TryQuickBlock(path, s.Name);
+        _askQueued.Remove(path);
         if (_askCurrent?.Path == path)
         {
             _askCurrent = null;
@@ -1098,6 +1125,7 @@ public partial class MainWindow : Window
     {
         if (s.Path is not string path) return;
         TryTrustPublisher(StandingOf(path).Signature);
+        _askQueued.Remove(path);
         if (_askCurrent?.Path == path)
         {
             _askCurrent = null;
@@ -1107,6 +1135,7 @@ public partial class MainWindow : Window
 
     private void OnToastLater(ProgramSummary s)
     {
+        if (s.Path is string path) _askQueued.Remove(path);
         _askCurrent = null;
         ShowNextAsk();
     }
@@ -1160,9 +1189,12 @@ public partial class MainWindow : Window
         try
         {
             var plan = RulePlanner.Plan(RuleDirection.Both, TrafficScope.All);
+            _sessionAllows.Revoke(path);
+            _enforcer.RemoveAllow(path);
             _enforcer.Block(path, plan);
             _ = TerminateConnectionsAsync(path);
             _rules.Set(new ProgramRule(path, RuleAction.Block, DateTimeOffset.Now, null, RuleDirection.Both, null));
+            RefreshActiveSessionAllowsUi();
             StatusText.Text = $"Blocked {name}: all traffic.";
             return true;
         }
@@ -1236,8 +1268,10 @@ public partial class MainWindow : Window
         {
             if (existing?.Action == RuleAction.Block) _enforcer.Unblock(path);
             if (StrictActive) _enforcer.Allow(new AllowSpec(name, path, null));   // in strict mode "Allow" must really open the way
+            _sessionAllows.Revoke(path);
             _rules.Set(new ProgramRule(path, RuleAction.Allow, DateTimeOffset.Now));
             _allowEnsured.Add(path);
+            RefreshActiveSessionAllowsUi();
             StatusText.Text = $"Allowed {name}.";
             return true;
         }
@@ -1274,7 +1308,10 @@ public partial class MainWindow : Window
             _ = TerminateConnectionsAsync(path);
 
             var scope = dialog.Scope.IsEverything ? null : dialog.Scope;
+            _sessionAllows.Revoke(path);
+            _enforcer.RemoveAllow(path);
             _rules.Set(new ProgramRule(path, RuleAction.Block, DateTimeOffset.Now, null, dialog.Direction, scope));
+            RefreshActiveSessionAllowsUi();
             StatusText.Text = $"Blocked {name}: {dialog.Scope.Describe()}, {ProgramRule.DescribeDirection(dialog.Direction)} ({plan.Count} firewall rules, group \"{WindowsFirewallEnforcer.Group}\").";
             return true;
         }
@@ -1291,9 +1328,11 @@ public partial class MainWindow : Window
         {
             if (rule.Action == RuleAction.Block) _enforcer.Unblock(rule.Path);
             else if (StrictActive) _enforcer.RemoveAllow(rule.Path);
+            _sessionAllows.Revoke(rule.Path);
             _rules.Remove(rule.Path);
-            _allowEnsured.Remove(rule.Path);
-            _strictSeen.Remove(rule.Path);
+            ResetPromptTrackingFor(rule.Path);
+            RefreshActiveSessionAllowsUi();
+            EnsureSessionMonitorTimerState();
             StatusText.Text = $"Forgot the decision for {name}.";
             return true;
         }
@@ -1339,6 +1378,7 @@ public partial class MainWindow : Window
     {
         RefreshProgramRows();
         ShowNextAsk();
+        RefreshStrictHistoryView();
         _ = RefreshRulesAsync();
     }
 
@@ -1363,12 +1403,31 @@ public partial class MainWindow : Window
         if (row is not null && TryBlock(row.Path, row.Name)) AfterDecision();
     }
 
-    private void OnForgetProgram(object sender, RoutedEventArgs e)
+    private async void OnForgetProgram(object sender, RoutedEventArgs e)
     {
         var row = SelectedProgram();
         if (row is null) return;
         if (row.Rule is null)
         {
+            if (row.IsSessionAllowed && !string.IsNullOrEmpty(row.Path))
+            {
+                var removed = _sessionAllows.Revoke(row.Path);
+                if (removed is not null)
+                {
+                    await RevokeTemporaryFirewallRuleIfNeededAsync(removed);
+                    ResetPromptTrackingFor(removed.Path);
+                    if (StrictActive)
+                    {
+                        _ = TerminateConnectionsAsync(removed.Path);
+                        TriggerFastStrictPollSoon();
+                    }
+                    RefreshActiveSessionAllowsUi();
+                    EnsureSessionMonitorTimerState();
+                    ShowInAppToast($"✕ Revoked temporary allow for {removed.Name} — will prompt again on next connection.", "Magenta");
+                    AfterDecision();
+                }
+                return;
+            }
             Info("There is no decision for this program yet.");
             return;
         }
@@ -2994,6 +3053,7 @@ public partial class MainWindow : Window
 
         try
         {
+            await RevokeAllSessionAllowsAsync(removeFirewallRules: false);
             // Restore the default first, so nothing stays locked while the rules are being removed.
             if (_strict.State.Phase != StrictPhase.Off || _strict.WasUnreadable)
                 await DisableStrictAsync();
@@ -3001,6 +3061,7 @@ public partial class MainWindow : Window
             await _dnsSwitch.RestoreAllAsync();
             await _quarantineManager.RestoreAllActiveAsync();
             QuarantineManager.RemoveAllExecutionLockouts();
+            SpectraNetworkManager.Platform.Windows.ControlledUninstall.UninstallAirGapController.TryRecoverOrphanedAirGapAndLocks(_controlledUninstallStore);
             await BrowserDohGuard.DisableGuardAsync();
             _downloadLimiter.ClearAllLimits();
             await QosRateLimiter.RemoveAllLimitsAsync();
@@ -3055,11 +3116,16 @@ public partial class MainWindow : Window
 
         StrictEnableButton.IsEnabled = state.Phase == StrictPhase.Off;
         StrictDisableButton.IsEnabled = state.Phase != StrictPhase.Off;
+        SyncStrictBlockPollTimer();
+        RefreshActiveSessionAllowsUi();
+        RefreshStrictHistoryView();
+        _ = RefreshAuditPolicyUiAsync();
     }
 
     // Runs once at start: finishes or undoes whatever a previous run left behind.
     private async Task RecoverStrictStateAsync()
     {
+        await RecoverOrphanedSessionAllowsAsync();
         if (_strict.WasUnreadable)
             Info("The saved strict-mode state could not be read, so SpectraNetworkManager does not know whether strict mode is on.\n\nIf your network access is restricted, start SpectraNetworkManager as Administrator and press the PANIC button.");
 
@@ -3169,6 +3235,7 @@ public partial class MainWindow : Window
             {
                 _strict.Save(new StrictModeState(StrictPhase.Active, null, previous));
                 _strictSeen.Clear();
+                _askQueued.Clear();
                 foreach (var p in allowed) _allowEnsured.Add(p);
                 AddAlert(DateTimeOffset.Now, "STRICT MODE is on. Programs without permission are blocked; they will appear here and in the Ask bar.");
                 StatusText.Text = "Strict mode is ON.";
@@ -3262,9 +3329,11 @@ public partial class MainWindow : Window
         });
 
         _strict.Save(StrictModeState.Off);
+        await RevokeAllSessionAllowsAsync(removeFirewallRules: !backToAllow);
         _allowEnsured.Clear();
         _strictSeen.Clear();
         _strictAwaiting.Clear();
+        _askQueued.Clear();
 
         return backToAllow
             ? $"Outgoing connections are allowed by default again ({removed} allow rules removed)."
@@ -3273,23 +3342,7 @@ public partial class MainWindow : Window
 
     private void OnEnableAudit(object sender, RoutedEventArgs e)
     {
-        if (!_isAdmin)
-        {
-            Info("Changing the audit policy needs Administrator rights.");
-            return;
-        }
-
-        try
-        {
-            var (ok, output) = AuditPolicy.EnableBlockedConnectionAuditing();
-            Info(ok
-                ? "Windows now records blocked connections in the Security log. The Firewall blocks view and strict mode can use it."
-                : "Could not switch auditing on:\n\n" + output);
-        }
-        catch (Exception ex)
-        {
-            Error("Could not switch auditing on", ex);
-        }
+        ToggleBlockedConnectionAuditingAsync();
     }
 
     // ---- strict mode: what got blocked? ----------------------------------------------------
@@ -3335,6 +3388,7 @@ public partial class MainWindow : Window
         _blockedDest[path] = $"{ev.DestinationAddress}:{ev.DestinationPort}";
 
         var standing = StandingOf(path);
+        RecordStrictBlockInHistory(ev, standing);
         if (standing.Rule?.Action == RuleAction.Block) return;          // you blocked it on purpose
 
         if (standing.Rule is null && !standing.IsTrusted)
@@ -3356,11 +3410,15 @@ public partial class MainWindow : Window
     {
         string name = System.IO.Path.GetFileName(path);
 
-        if (standing.Rule?.Action == RuleAction.Allow || standing.IsTrusted)
+        if (standing.Rule?.Action == RuleAction.Allow || standing.IsTrusted || standing.IsSessionAllowed)
         {
             if (!_allowEnsured.Add(path)) return;                       // already done; do not loop
 
-            string why = standing.Rule?.Action == RuleAction.Allow ? "your decision" : $"trusted publisher {standing.Signature?.Publisher}";
+            string why = standing.Rule?.Action == RuleAction.Allow
+                ? "your decision"
+                : standing.IsSessionAllowed
+                    ? "temporary session allow"
+                    : $"trusted publisher {standing.Signature?.Publisher}";
             _ = Task.Run(() => _enforcer.Allow(new AllowSpec(name, path, null))).ContinueWith(t =>
                 Dispatcher.BeginInvoke(new Action(() => AddAlert(DateTimeOffset.Now,
                     t.IsFaulted ? $"Could not allow {name}: {t.Exception?.GetBaseException().Message}" : $"Allowed {name} ({why})."))));
@@ -3798,6 +3856,7 @@ public partial class MainWindow : Window
             DnsRows.Clear();
             _dnsLastTop = null;
             _dnsHistoryLoaded = true;
+            ResetDnsOutcomeFilterState();
             CloseDnsInspector();
             RefreshDnsUi();
             StatusText.Text = "DNS query log and persistent history cleared.";
@@ -3893,7 +3952,12 @@ public partial class MainWindow : Window
 
     private void OnToggleDnsSidebar(object sender, RoutedEventArgs e)
     {
-        _dnsSidebarCollapsed = !_dnsSidebarCollapsed;
+        ApplyDnsSidebarState(!_dnsSidebarCollapsed, persist: true);
+    }
+
+    private void ApplyDnsSidebarState(bool collapsed, bool persist)
+    {
+        _dnsSidebarCollapsed = collapsed;
         if (_dnsSidebarCollapsed)
         {
             DnsSidebarCol.Width = new GridLength(0);
@@ -3909,6 +3973,10 @@ public partial class MainWindow : Window
             DnsSidebarBorder.Visibility = Visibility.Visible;
             DnsToggleSidebarButton.Content = "◀ Hide Sidebar";
             DnsToggleSidebarButton.ToolTip = "Collapse the Settings and Adapters sidebar";
+        }
+        if (persist)
+        {
+            _appSettings.Save(_appSettings.Settings with { DnsSidebarCollapsed = _dnsSidebarCollapsed });
         }
     }
 
@@ -4825,7 +4893,10 @@ public partial class MainWindow : Window
                 RecordDomainResolution(recent[i].Domain, recent[i].Detail);
                 string caller = ResolveInitiator(recent[i].Domain, recent[i].Client, recent[i].Detail, recent[i].Outcome == DnsOutcome.Blocked);
                 var row = DnsRow.From(recent[i], caller);
-                DnsRows.Insert(0, row);
+                if (MatchesActiveDnsOutcomeFilter(recent[i].Outcome))
+                {
+                    DnsRows.Insert(0, row);
+                }
                 if (IsLanClient(row.Client))
                 {
                     TvLanActivityRows.Insert(0, row);
@@ -4902,9 +4973,7 @@ public partial class MainWindow : Window
         }
 
         var stats = _sink.Activity.Snapshot();
-        DnsCounters.Text =
-            $"Queries {stats.Total:N0}   Blocked {stats.Blocked:N0} ({stats.BlockedPercent:F1}%)   Cached {stats.Cached:N0}   " +
-            $"Forwarded {stats.Forwarded:N0}   Failed {stats.Failed:N0}   Domains on lists {_sink.BlockedDomainCount:N0}   Cache {_sink.Cache.Count:N0}";
+        UpdateDnsMetricChips(stats);
 
         DnsNotes.Text = _sink.FilterInfo is { Notes.Count: > 0 } info ? string.Join("   |   ", info.Notes) : "";
 
@@ -4964,6 +5033,7 @@ public partial class MainWindow : Window
     {
         var r = (ConnectionRow)item;
 
+        if (!MatchesConnectionChipFilter(r)) return false;
         if (HideNoise.IsChecked == true && Display.IsTeardownNoise(r.StateValue)) return false;
         if (ShowListeners.IsChecked != true && r.StateValue == ConnectionState.Listen) return false;
 
@@ -4985,6 +5055,7 @@ public partial class MainWindow : Window
     private bool ProgramFilter(object item)
     {
         var p = (ProgramRow)item;
+        if (!MatchesProgramChipFilter(p)) return false;
         string q = ProgramsSearchBox?.Text.Trim() ?? "";
         if (q.Length == 0) return true;
         return p.Name.Contains(q, StringComparison.OrdinalIgnoreCase)
@@ -5031,6 +5102,8 @@ public partial class MainWindow : Window
         var d = (DnsRow)item;
         string q = DnsCheckBox?.Text.Trim() ?? "";
         if (q.Length == 0) return true;
+        if (q.Equals("failed", StringComparison.OrdinalIgnoreCase) && d.IsFailed) return true;
+        if (q.Equals("forwarded", StringComparison.OrdinalIgnoreCase) && d.Entry.Outcome == DnsOutcome.Forwarded) return true;
         return d.Domain.Contains(q, StringComparison.OrdinalIgnoreCase)
             || d.CallerProgram.Contains(q, StringComparison.OrdinalIgnoreCase)
             || d.Client.Contains(q, StringComparison.OrdinalIgnoreCase)
@@ -5073,7 +5146,14 @@ public partial class MainWindow : Window
     {
         DnsCheckBox.Text = "";
         DnsCheckResult.Text = "";
-        _dnsView.Refresh();
+        if (_activeDnsOutcomeFilter != DnsOutcomeFilter.All)
+        {
+            _ = ApplyDnsOutcomeFilterAsync(DnsOutcomeFilter.All);
+        }
+        else
+        {
+            _dnsView.Refresh();
+        }
     }
 
     private bool IsTrafficViewActive => ConnectionsTab?.IsChecked == true && ConnectionsSubTabTraffic?.IsChecked == true;
@@ -5123,6 +5203,16 @@ public partial class MainWindow : Window
         if (TvMobileTab.IsChecked == true) RefreshTvMobileUi();
         if (BrowserGuardTab.IsChecked == true) RefreshBrowserGuardUi();
         if (AiTab.IsChecked == true) RefreshAiUi();
+        if (StrictTab.IsChecked == true)
+        {
+            RefreshActiveSessionAllowsUi();
+            RefreshStrictHistoryView();
+            _ = RefreshAuditPolicyUiAsync();
+            if (_isAdmin && !_strictHistoryBackfilledOnce)
+            {
+                _ = SyncStrictHistoryFromSecurityLogAsync(userInitiated: false);
+            }
+        }
         if (ThreatHuntingTab.IsChecked == true) RefreshThreatHuntingUi();
         if (IsScannerViewActive) InitScannerTargetSubnet();
         if (ProgramsTab.IsChecked == true && ProgramsSubTabStartup?.IsChecked == true) RefreshStartupItems();
@@ -5202,6 +5292,11 @@ public partial class MainWindow : Window
         {
             RefreshControlledInstallVault();
         }
+        else if (ProgramsSubTabControlledUninstall?.IsChecked == true)
+        {
+            _ = EnsureControlledUninstallAppsLoadedAsync();
+            RefreshControlledUninstallHistory();
+        }
     }
 
     private void UpdateProgramsSubTabVisibility()
@@ -5209,11 +5304,16 @@ public partial class MainWindow : Window
         if (ProgramsActiveSubPanel == null || ProgramsStartupSubPanel == null) return;
         bool startupSelected = ProgramsSubTabStartup?.IsChecked == true;
         bool controlledSelected = ProgramsSubTabControlledInstall?.IsChecked == true;
-        ProgramsActiveSubPanel.Visibility = (!startupSelected && !controlledSelected) ? Visibility.Visible : Visibility.Collapsed;
+        bool uninstallSelected = ProgramsSubTabControlledUninstall?.IsChecked == true;
+        ProgramsActiveSubPanel.Visibility = (!startupSelected && !controlledSelected && !uninstallSelected) ? Visibility.Visible : Visibility.Collapsed;
         ProgramsStartupSubPanel.Visibility = startupSelected ? Visibility.Visible : Visibility.Collapsed;
         if (ProgramsControlledInstallSubPanel != null)
         {
             ProgramsControlledInstallSubPanel.Visibility = controlledSelected ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (ProgramsControlledUninstallSubPanel != null)
+        {
+            ProgramsControlledUninstallSubPanel.Visibility = uninstallSelected ? Visibility.Visible : Visibility.Collapsed;
         }
     }
 
@@ -6121,6 +6221,7 @@ public partial class MainWindow : Window
 
     protected override void OnClosing(CancelEventArgs e)
     {
+        SaveWindowGeometry();
         if (!_isExiting)
         {
             e.Cancel = true;
@@ -6152,8 +6253,67 @@ public partial class MainWindow : Window
             };
 
             var menu = new System.Windows.Forms.ContextMenuStrip();
+            var trayStatusItem = new System.Windows.Forms.ToolStripMenuItem("Status: Initializing...") { Enabled = false };
+            menu.Items.Add(trayStatusItem);
+            menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
             menu.Items.Add("Show SpectraNetworkManager", null, (_, _) => RestoreFromTray());
             menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+
+            var trayMinimalItem = new System.Windows.Forms.ToolStripMenuItem("Minimal / GPU Training Mode")
+            {
+                Checked = _appSettings.Settings.MinimalModeEnabled
+            };
+            trayMinimalItem.Click += (_, _) => Dispatcher.Invoke(() => OnMinimalModeToggleClick(this, new RoutedEventArgs()));
+            menu.Items.Add(trayMinimalItem);
+
+            var trayDnsToggleItem = new System.Windows.Forms.ToolStripMenuItem("DNS Sinkhole Server")
+            {
+                Checked = _sink.IsRunning
+            };
+            trayDnsToggleItem.Click += (_, _) => Dispatcher.Invoke(() => OnHeaderDnsClick(this, new RoutedEventArgs()));
+            menu.Items.Add(trayDnsToggleItem);
+
+            var traySentinelMenu = new System.Windows.Forms.ToolStripMenuItem("Autonomous Sentinel");
+            void AddSentinelTrayMode(string label, SpectraNetworkManager.Core.Hunting.SentinelProtectionMode mode)
+            {
+                traySentinelMenu.DropDownItems.Add(label, null, (_, _) => Dispatcher.Invoke(() =>
+                {
+                    if (_sentinelCoordinator == null) return;
+                    var updated = _sentinelSettingsStore.Settings with
+                    {
+                        Mode = mode,
+                        AutoStartOnLaunch = mode != SpectraNetworkManager.Core.Hunting.SentinelProtectionMode.Off
+                    };
+                    _sentinelCoordinator.ApplySettings(updated);
+                    PopulateSentinelControls();
+                    RefreshSentinelUi();
+                    ShowInAppToast($"Autonomous Sentinel switched to {label}.");
+                }));
+            }
+            AddSentinelTrayMode("Off (Idle)", SpectraNetworkManager.Core.Hunting.SentinelProtectionMode.Off);
+            AddSentinelTrayMode("View Only (Passive)", SpectraNetworkManager.Core.Hunting.SentinelProtectionMode.MonitorOnly);
+            AddSentinelTrayMode("Learn Mode (Silent)", SpectraNetworkManager.Core.Hunting.SentinelProtectionMode.Learning);
+            AddSentinelTrayMode("Ask Mode (Interactive)", SpectraNetworkManager.Core.Hunting.SentinelProtectionMode.AskMode);
+            menu.Items.Add(traySentinelMenu);
+            menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+
+            menu.Opening += (_, _) =>
+            {
+                Dispatcher.Invoke(() =>
+                {
+                    bool dnsOn = _sink.IsRunning;
+                    bool minOn = _appSettings.Settings.MinimalModeEnabled;
+                    var smode = _sentinelSettingsStore.Settings.Mode;
+                    trayStatusItem.Text = $"DNS: {(dnsOn ? "ON" : "OFF")}  •  Minimal: {(minOn ? "ON" : "OFF")}  •  Sentinel: {smode}";
+                    trayMinimalItem.Checked = minOn;
+                    trayDnsToggleItem.Checked = dnsOn;
+                    if (_trayIcon != null)
+                    {
+                        string tip = $"SpectraNetworkManager — DNS:{(dnsOn ? "ON" : "OFF")} | Minimal:{(minOn ? "ON" : "OFF")}";
+                        _trayIcon.Text = tip.Length > 63 ? tip[..63] : tip;
+                    }
+                });
+            };
 
             _trayAlwaysOnTopItem = new System.Windows.Forms.ToolStripMenuItem("Always on Top")
             {
@@ -11267,6 +11427,8 @@ public partial class MainWindow : Window
         ProgramsTab.Content = LocalizationManager.T("TabPrograms");
         if (ProgramsSubTabActive != null) ProgramsSubTabActive.Content = "📦 " + LocalizationManager.T("SubTabActive");
         if (ProgramsSubTabStartup != null) ProgramsSubTabStartup.Content = "🚀 " + LocalizationManager.T("TabStartup");
+        if (ProgramsSubTabControlledInstall != null) ProgramsSubTabControlledInstall.Content = "🧪 " + LocalizationManager.T("TabControlledInstall");
+        if (ProgramsSubTabControlledUninstall != null) ProgramsSubTabControlledUninstall.Content = "🧹 " + LocalizationManager.T("TabControlledUninstall");
         TvMobileTab.Content = LocalizationManager.T("TabTvMobile");
         BrowserGuardTab.Content = LocalizationManager.T("TabBrowserGuard");
         AiTab.Content = LocalizationManager.T("TabAi");
@@ -11279,14 +11441,19 @@ public partial class MainWindow : Window
         DnsTab.Content = LocalizationManager.T("TabDns");
 
         // Update toolbar checkboxes & settings
+        if (SectionTourButton != null) SectionTourButton.Content = "🧭 " + LocalizationManager.T("TourButton");
         if (SettingsButton != null) SettingsButton.Content = "⚙️ " + LocalizationManager.T("SettingsButton");
         if (SettingsTitleText != null) SettingsTitleText.Text = LocalizationManager.T("SettingsTitle");
         if (SettingsLanguageText != null) SettingsLanguageText.Text = LocalizationManager.T("SettingsLanguage");
+        if (SettingsWindowModeText != null) SettingsWindowModeText.Text = LocalizationManager.T("SettingsWindowMode");
         AskMode.Content = LocalizationManager.T("AskModeCheck");
         AlwaysAdminCheck.Content = LocalizationManager.T("AlwaysAdminCheck");
         AlwaysOnTopCheck.Content = LocalizationManager.T("AlwaysOnTopCheck");
         NotificationSoundCheck.Content = LocalizationManager.T("AlertSoundsCheck");
         if (SettingsMaintenanceText != null) SettingsMaintenanceText.Text = LocalizationManager.T("SettingsMaintenance");
+        if (SettingsQuickStartButton != null) SettingsQuickStartButton.Content = LocalizationManager.T("SettingsQuickStartButton");
+        if (SettingsShortcutsButton != null) SettingsShortcutsButton.Content = LocalizationManager.T("SettingsShortcutsButton");
+        if (SettingsMinimalModeButton != null) SettingsMinimalModeButton.Content = LocalizationManager.T("SettingsMinimalModeButton");
         if (SystemAuditButton != null) SystemAuditButton.Content = LocalizationManager.T("SettingsAuditButton");
         if (CleanDataButton != null) CleanDataButton.Content = LocalizationManager.T("SettingsCleanButton");
         if (CheckUpdatesButton != null) CheckUpdatesButton.Content = LocalizationManager.T("SettingsCheckUpdatesButton");

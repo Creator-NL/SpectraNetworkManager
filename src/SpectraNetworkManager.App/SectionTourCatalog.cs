@@ -27,11 +27,11 @@ public static class SectionTourCatalog
         new(
             Key: "Programs",
             SidebarLabel: "📦 Programs",
-            Title: "APPLICATIONS, STARTUP & CONTROLLED INSTALL",
-            Subtitle: "Per-executable firewall status, Startup manager, and monitored Controlled Install & Leftover Sweeper",
-            Overview: "Groups every observed executable by disk path, shows whether its Authenticode digital signature is Valid, Unsigned, or Tampered, displays its current rule, and includes both the Startup & Persistence sub-tab and the Controlled Install sub-tab.",
-            KeyControls: "• Sub-Tabs: Switch between '📦 Active' programs, '🚀 Startup' auto-start persistence, and '🧪 Controlled Install' right at the top of Programs.\n• Controlled Install: Run any .exe or .msi setup in a monitored session (with optional Offline Sandbox, Auto-Disable Startup, and System Restore Point) to record every file, Registry key, Windows Service, kernel driver (.sys), child process, and network callout.\n• Controlled Uninstall & Sweep Leftovers: Runs the official uninstaller and previews remaining files, folders, shortcuts, and Registry keys for safe cleanup.",
-            RecommendedWorkflow: "1. Review Unsigned or Unverified apps first.\n2. When installing new third-party software, open '🧪 Controlled Install' so its entire disk, Registry, service, and driver footprint is logged for future AI audit or zero-leftover uninstall.\n3. Switch to the Startup sub-tab inside Programs to audit what launches on Windows boot.",
+            Title: "APPLICATIONS, STARTUP, CONTROLLED INSTALL & UNINSTALL",
+            Subtitle: "Per-executable firewall status, Startup manager, Controlled Install, and Zero-Internet Controlled Uninstall Suite",
+            Overview: "Groups every observed executable by disk path, shows whether its Authenticode digital signature is Valid, Unsigned, or Tampered, displays its current rule, and includes Startup, Controlled Install, and Controlled Uninstall sub-tabs.",
+            KeyControls: "• Sub-Tabs: Switch between '📦 Active' programs, '🚀 Startup' persistence, '🧪 Controlled Install', and '🧹 Controlled Uninstall' right at the top of Programs.\n• Controlled Install: Run any .exe or .msi setup in a monitored session to record every file, Registry key, Windows Service, kernel driver (.sys), child process, and network callout.\n• Controlled Uninstall: Remove ANY installed, portable, or stubborn app under 🛡️ Full Air-Gap Blackout (0 outbound packets leave your PC), 🔒 App/Child-Tree Cage, or 🚫 Zero-Execution Brute-Force Removal — logging every blocked phone-home attempt red-handed and sweeping remaining files, services, drivers, tasks, and Registry keys with a Reversible Backup Vault.",
+            RecommendedWorkflow: "1. Review Unsigned or Unverified apps first.\n2. Use '🧪 Controlled Install' for new third-party software.\n3. When removing sketchy or telemetry-heavy software, open '🧹 Controlled Uninstall' with 🛡️ Full Air-Gap Blackout so zero packets escape during removal (or escalate to 💥 Brute-Force if it refuses to uninstall offline).",
             SafetyNote: "Essential Windows binaries and system folders are protected by ProtectedPrograms and ControlledInstallSafetyGuard."),
 
         new(
@@ -43,6 +43,26 @@ public static class SectionTourCatalog
             KeyControls: "• Enable / Disable toggles: Safely disable non-essential auto-updaters or suspect startup entries without deleting keys blindly.\n• Right-Click: Jump to file location, run Spectra AI investigation, or block network access.",
             RecommendedWorkflow: "1. Open Startup after installing software to verify what registered persistence.\n2. Disable unwanted telemetry updaters or investigate Unsigned scripts launching from AppData/Temp.",
             SafetyNote: "Autonomous Sentinel's Startup Diff monitor (when enabled) watches these same persistence locations for unexpected silent additions."),
+
+        new(
+            Key: "ControlledInstall",
+            SidebarLabel: "🧪 Controlled Install",
+            Title: "CONTROLLED INSTALL & FULL FOOTPRINT TRACKER",
+            Subtitle: "Located inside Programs → 🧪 Controlled Install — record every file, Registry key, service, and network call",
+            Overview: "Launches or attaches to any .exe or .msi setup in a monitored session so you see the exact footprint left on disk, Windows Registry, Services, kernel drivers (.sys), Scheduled Tasks, startup keys, and outbound connections — with optional Offline Install Sandbox.",
+            KeyControls: "• Browse .exe / .msi or Attach Running: Monitor any installer before or during execution.\n• Guardrails: Offline Install Sandbox (blocks installer internet), Auto-Disable New Startup Items, and System Restore Point.\n• Post-Install Firewall Policy: Automatically apply Ask, Allow, or Block rules to newly installed binaries.",
+            RecommendedWorkflow: "1. Use Controlled Install whenever testing unfamiliar third-party software.\n2. Review Files, Registry, Services/Drivers, and Network tabs once installation finishes.\n3. Hand off any recorded installation directly into Controlled Uninstall for surgical cleanup later.",
+            SafetyNote: "System-critical Windows directories and core OS files are protected automatically by ControlledInstallSafetyGuard."),
+
+        new(
+            Key: "ControlledUninstall",
+            SidebarLabel: "🧹 Controlled Uninstall",
+            Title: "ZERO-INTERNET CONTROLLED UNINSTALL SUITE",
+            Subtitle: "Located inside Programs → 🧹 Controlled Uninstall — air-gapped removal + deep leftover sweeper",
+            Overview: "Safely removes Win32, MSI, Store/MSIX, portable, or stubborn software under complete network blackout so uninstallers cannot phone home, log telemetry, or sabotage removal — then hunts down surviving files, folders, Registry keys, services, and tasks.",
+            KeyControls: "• 3 Removal Modes: 🛡️ Full Air-Gap Blackout (0 outbound packets leave PC), 🔒 App/Child-Tree Firewall Cage, or 🚫 Zero-Execution Brute-Force Removal (deletes without running the vendor uninstaller).\n• Deep Leftover Sweeper: Exact vs Heuristic confidence badges with Reversible Backup Vault (1-click restore).\n• Blocked Phone-Homes Log: Captures every outbound packet attempted during uninstall.",
+            RecommendedWorkflow: "1. Select the installed app on the left and review its discovered footprint.\n2. Pick 🛡️ Full Air-Gap Blackout to run the uninstaller completely offline (or Brute-Force for untrusted software).\n3. Review Exact leftover matches and click Sweep Selected Leftovers — backups stay safely restorable in the Vault.",
+            SafetyNote: "Crash-safe air-gap recovery automatically restores your firewall/internet on exit, PANIC, or '--safe' startup recovery."),
 
         new(
             Key: "Traffic",
@@ -185,12 +205,22 @@ public static class SectionTourCatalog
         new(
             Key: "Dns",
             SidebarLabel: "🌐 DNS Sinkhole",
-            Title: "HIGH-SPEED LOCAL DNS SINKHOLE SERVER",
-            Subtitle: "Blocks adware, tracking, malware, and DGA domains system-wide via 127.0.0.1:53",
-            Overview: "Runs a local UDP/TCP DNS proxy (supporting DNS-over-HTTPS upstream) that filters every DNS lookup against curated blocklists, custom block/allow lists, Threat Hunting DGA scores, and TV/Mobile rules.",
-            KeyControls: "• Start/Stop DNS & Point Adapters to 127.0.0.1 (with 60-second rollback verification!).\n• Custom Rules & Live Query Log: Click any blocked/allowed query to whitelist or blacklist immediately.",
-            RecommendedWorkflow: "1. Start DNS first and test a lookup right inside the DNS tab.\n2. Apply system DNS routing with the 60s confirm guard.",
-            SafetyNote: "Uninstalling or running '--safe' automatically reverts network adapters back to automatic DHCP DNS."),
+            Title: "HIGH-SPEED LOCAL DNS SINKHOLE & INTERACTIVE METRICS",
+            Subtitle: "Blocks ads, trackers, malware, and DGA domains system-wide via 127.0.0.1:53 with clickable filters & popups",
+            Overview: "Runs a local UDP/TCP/DoH/DoT DNS sinkhole that filters every lookup against curated blocklists, custom block/allow lists, Threat Hunting DGA scores, and TV/Mobile rules — with dedicated per-outcome memory + SQLite history so rare failures never scroll away.",
+            KeyControls: "• Clickable Metric Chips: Click '⚠️ Failed', '🚫 Blocked', '⚡ Cached', or '🌐 Forwarded' to filter instantly (plus '🪟 Pop Out' to keep filtered results on screen while browsing other tabs!).\n• Floating Compact→Expandable Popups: Click '🛡️ Domains on lists' or '💾 Cache' to open stay-on-screen summary popups with '🔍 Expand Deeper View ▾'.\n• Point PC to SpectraNetworkManager / Restore original DNS: 1-click adapter switching backed by an automatic 60-second safety rollback.",
+            RecommendedWorkflow: "1. Start DNS and run 'Test my DNS server' to verify filtering.\n2. Click any metric chip (e.g. Failed or Blocked) or hover any column header/cell for plain-English explanations.\n3. Use '🪟 Pop Out' or the Blocklists/Cache popups when investigating across multiple tabs.",
+            SafetyNote: "Uninstalling, clicking 'Restore original DNS', or running '--safe' automatically reverts network adapters back to automatic DHCP DNS."),
+
+        new(
+            Key: "MinimalMode",
+            SidebarLabel: "⚡ Minimal / Training Mode",
+            Title: "MINIMAL / ZERO-VRAM GPU TRAINING MODE",
+            Subtitle: "Top-right header toggle & system tray — guarantees 0 MB AI VRAM while training models or gaming",
+            Overview: "Designed for heavy local AI model training (12 GB+ VRAM / 59 GB+ RAM) and ultra-low overhead operation. Activating Minimal Mode immediately unloads GPU GGUF models to 0 MB VRAM and pauses heavy background scanners while keeping your firewall and DNS active.",
+            KeyControls: "• AI VRAM Policy: Choose '🔒 0 MB VRAM Lock (Default)', '⚡ Small 1B Model Only (~1 GB)', or '🧠 Allow All Models'.\n• Selective Subsystems: Independently keep ETW Traffic tracking, CPU-only Sentinel baseline, Threat Hunting, or SysMon running if desired.\n• Smart Training Guard: Optionally auto-enables Minimal Mode if python/pytorch allocates ≥12 GB RAM.",
+            RecommendedWorkflow: "1. Toggle Minimal Mode ON from the top-right header or System Tray before launching heavy GPU training.\n2. Click the ⚙ cog next to Minimal Mode to customize which CPU-only trackers stay active.",
+            SafetyNote: "Your Windows Firewall rules, Strict Mode, and DNS Sinkhole remain 100% active during Minimal Mode."),
 
         new(
             Key: "Blocks",

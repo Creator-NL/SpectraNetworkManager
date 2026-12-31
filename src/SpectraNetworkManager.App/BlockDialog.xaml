@@ -12,27 +12,36 @@
 
         <TextBlock Text="DIRECTION" FontWeight="SemiBold" Foreground="{StaticResource Cyan}" Margin="0,0,0,6"/>
         <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
-            <RadioButton x:Name="BothRadio" IsChecked="True" GroupName="direction" Margin="0,0,24,0" Content="Incoming and outgoing" Checked="OnInputChanged"/>
-            <RadioButton x:Name="OutRadio" GroupName="direction" Margin="0,0,24,0" Content="Outgoing only" Checked="OnInputChanged"/>
-            <RadioButton x:Name="InRadio" GroupName="direction" Content="Incoming only" Checked="OnInputChanged"/>
+            <RadioButton x:Name="BothRadio" IsChecked="True" GroupName="direction" Margin="0,0,24,0" Content="Incoming and outgoing" Checked="OnInputChanged"
+                         ToolTip="Blocks both outbound connections initiated by this program and incoming traffic to this program."/>
+            <RadioButton x:Name="OutRadio" GroupName="direction" Margin="0,0,24,0" Content="Outgoing only" Checked="OnInputChanged"
+                         ToolTip="Blocks only connections this program tries to initiate outward to the internet or LAN."/>
+            <RadioButton x:Name="InRadio" GroupName="direction" Content="Incoming only" Checked="OnInputChanged"
+                         ToolTip="Blocks only incoming connections trying to reach ports opened by this program."/>
         </StackPanel>
 
         <TextBlock Text="WHAT TO BLOCK" FontWeight="SemiBold" Foreground="{StaticResource Cyan}" Margin="0,0,0,6"/>
         <RadioButton x:Name="ModeAll" IsChecked="True" GroupName="mode" Margin="0,0,0,6"
-                     Content="Everything (the program gets no network access in that direction)" Checked="OnInputChanged"/>
+                     Content="Everything (the program gets no network access in that direction)" Checked="OnInputChanged"
+                     ToolTip="Complete network block for this executable in the chosen direction."/>
         <RadioButton x:Name="ModeMatching" GroupName="mode" Margin="0,0,0,6"
-                     Content="Only traffic that matches the conditions below" Checked="OnInputChanged"/>
+                     Content="Only traffic that matches the conditions below" Checked="OnInputChanged"
+                     ToolTip="Block only specific ports, protocols, or remote IPs while allowing everything else."/>
         <RadioButton x:Name="ModeAllowOnly" GroupName="mode" Margin="0,0,0,8"
-                     Content="Allow ONLY traffic that matches the conditions below, block everything else" Checked="OnInputChanged"/>
+                     Content="Allow ONLY traffic that matches the conditions below, block everything else" Checked="OnInputChanged"
+                     ToolTip="Strict whitelist mode for this single app: permit only the specified ports/IPs and block all other destinations."/>
 
         <Border x:Name="Conditions" Margin="24,0,0,0" Padding="14,12" IsEnabled="False"
                 Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1">
             <StackPanel>
                 <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                     <TextBlock Text="Protocol" Width="110" VerticalAlignment="Center"/>
-                    <RadioButton x:Name="ProtoAny" IsChecked="True" GroupName="proto" Margin="0,0,20,0" Content="Any" Checked="OnInputChanged"/>
-                    <RadioButton x:Name="ProtoTcp" GroupName="proto" Margin="0,0,20,0" Content="TCP" Checked="OnInputChanged"/>
-                    <RadioButton x:Name="ProtoUdp" GroupName="proto" Content="UDP" Checked="OnInputChanged"/>
+                    <RadioButton x:Name="ProtoAny" IsChecked="True" GroupName="proto" Margin="0,0,20,0" Content="Any" Checked="OnInputChanged"
+                                 ToolTip="Match all IP protocols (TCP, UDP, ICMP, etc.)."/>
+                    <RadioButton x:Name="ProtoTcp" GroupName="proto" Margin="0,0,20,0" Content="TCP" Checked="OnInputChanged"
+                                 ToolTip="Match only TCP connections (web HTTPS, APIs, downloads, SSH, RDP)."/>
+                    <RadioButton x:Name="ProtoUdp" GroupName="proto" Content="UDP" Checked="OnInputChanged"
+                                 ToolTip="Match only UDP datagrams (DNS, HTTP/3 QUIC, voice chat, games)."/>
                 </StackPanel>
                 <DockPanel Margin="0,0,0,10">
                     <TextBlock Text="Ports" Width="110" VerticalAlignment="Center"/>
@@ -58,8 +67,10 @@
                    Text="Takes effect immediately. Anything else that uses this same exe is affected too. To undo: Rules view, Forget decision, or the panic button."/>
 
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
-            <Button x:Name="BlockButton" Content="Block" Click="OnBlock" Margin="0,0,10,0" Foreground="{StaticResource Magenta}"/>
-            <Button Content="Cancel" IsCancel="True" IsDefault="True"/>
+            <Button x:Name="BlockButton" Content="Block" Click="OnBlock" Margin="0,0,10,0" Foreground="{StaticResource Magenta}"
+                    ToolTip="Immediately apply this Windows Firewall block rule for the selected executable."/>
+            <Button Content="Cancel" IsCancel="True" IsDefault="True"
+                    ToolTip="Close without changing any firewall rules (Esc)."/>
         </StackPanel>
     </StackPanel>
 </Window>

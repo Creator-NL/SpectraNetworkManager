@@ -146,6 +146,17 @@ public class WindowsPlatformTests
     }
 
     [Fact]
+    public void ProcessResolver_IsExecutableAlive_DetectsCurrentProcessAndRejectsMissingExe()
+    {
+        string? currentExe = Environment.ProcessPath;
+        Assert.False(string.IsNullOrWhiteSpace(currentExe));
+        Assert.True(ProcessResolver.IsExecutableAlive(currentExe!));
+        // Case-insensitive match (like lowercase Event 5157 paths)
+        Assert.True(ProcessResolver.IsExecutableAlive(currentExe!.ToLowerInvariant()));
+        Assert.False(ProcessResolver.IsExecutableAlive(@"C:\DefinitelyMissingFolder\no_such_app_99999.exe"));
+    }
+
+    [Fact]
     public void ElevationHelper_RegistryAppCompatFlags_EnablesAndDisablesCleanly()
     {
         string dummyPath = @"C:\FakeApp_Test_" + Guid.NewGuid().ToString("N") + @"\test.exe";

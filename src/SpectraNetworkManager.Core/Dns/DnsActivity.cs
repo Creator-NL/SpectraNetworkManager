@@ -4,6 +4,8 @@ namespace SpectraNetworkManager.Sinkhole;
 
 public enum DnsOutcome { Forwarded, Cached, Blocked, Failed, Refused }
 
+public enum DnsOutcomeFilter { All, Blocked, Cached, Forwarded, Failed }
+
 public sealed record DnsLogEntry(DateTimeOffset Time, string Client, string Domain, string Type, DnsOutcome Outcome, string? Detail, int Milliseconds);
 
 public sealed record DnsStats(
@@ -20,9 +22,14 @@ public sealed record DnsStats(
 public sealed class DnsActivity
 {
     private const int MaxLog = 5000;
+    private const int MaxPerOutcomeLog = 500;
     private const int MaxDistinct = 50000;
 
     private readonly LinkedList<DnsLogEntry> _recent = new();
+    private readonly LinkedList<DnsLogEntry> _recentBlocked = new();
+    private readonly LinkedList<DnsLogEntry> _recentCached = new();
+    private readonly LinkedList<DnsLogEntry> _recentForwarded = new();
+    private readonly LinkedList<DnsLogEntry> _recentFailed = new();
     private readonly object _lock = new();
     private readonly ConcurrentDictionary<string, int> _queried = new();
     private readonly ConcurrentDictionary<string, int> _blocked = new();
@@ -35,6 +42,16 @@ public sealed class DnsActivity
         {
             _recent.AddFirst(e);
             while (_recent.Count > MaxLog) _recent.RemoveLast();
+
+            var bucket = e.Outcome switch
+            {
+                DnsOutcome.Blocked => _recentBlocked,
+                DnsOutcome.Cached => _recentCached,
+                DnsOutcome.Forwarded => _recentForwarded,
+                _ => _recentFailed
+            };
+            bucket.AddFirst(e);
+            while (bucket.Count > MaxPerOutcomeLog) bucket.RemoveLast();
         }
 
         Interlocked.Increment(ref _total);
@@ -60,6 +77,22 @@ public sealed class DnsActivity
         lock (_lock) return _recent.Take(max).ToList();
     }
 
+    public IReadOnlyList<DnsLogEntry> RecentByFilter(DnsOutcomeFilter filter, int max = 500)
+    {
+        lock (_lock)
+        {
+            var source = filter switch
+            {
+                DnsOutcomeFilter.Blocked => _recentBlocked,
+                DnsOutcomeFilter.Cached => _recentCached,
+                DnsOutcomeFilter.Forwarded => _recentForwarded,
+                DnsOutcomeFilter.Failed => _recentFailed,
+                _ => _recent
+            };
+            return source.Take(max).ToList();
+        }
+    }
+
     public DnsStats Snapshot() => new(
         Interlocked.Read(ref _total), Interlocked.Read(ref _blockedCount), Interlocked.Read(ref _cached),
         Interlocked.Read(ref _forwarded), Interlocked.Read(ref _failed),
@@ -70,7 +103,14 @@ public sealed class DnsActivity
 
     public void Reset()
     {
-        lock (_lock) _recent.Clear();
+        lock (_lock)
+        {
+            _recent.Clear();
+            _recentBlocked.Clear();
+            _recentCached.Clear();
+            _recentForwarded.Clear();
+            _recentFailed.Clear();
+        }
         _queried.Clear(); _blocked.Clear(); _clients.Clear();
         Interlocked.Exchange(ref _total, 0); Interlocked.Exchange(ref _blockedCount, 0); Interlocked.Exchange(ref _cached, 0);
         Interlocked.Exchange(ref _forwarded, 0); Interlocked.Exchange(ref _failed, 0);

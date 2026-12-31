@@ -13,6 +13,78 @@ namespace SpectraNetworkManager.Platform.Windows;
 public sealed class ProcessResolver : IProcessResolver
 {
     private static readonly TimeSpan ExitedProcessRetention = TimeSpan.FromMinutes(2);
+    private const uint StillActiveExitCode = 259;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetExitCodeProcess(IntPtr hProcess, out uint lpExitCode);
+
+    /// <summary>
+    /// Cache-free live OS check returning true ONLY if at least one currently alive Windows process
+    /// (STILL_ACTIVE) is running from the exact specified executable path (case-insensitive).
+    /// Scopes strictly to Process.GetProcessesByName(exeBaseName) so it completes in under 1 ms.
+    /// </summary>
+    public static bool IsExecutableAlive(string executablePath)
+    {
+        if (string.IsNullOrWhiteSpace(executablePath)) return false;
+
+        string normalizedTarget;
+        try { normalizedTarget = Path.GetFullPath(executablePath); }
+        catch { normalizedTarget = executablePath.Trim(); }
+
+        string baseName = Path.GetFileNameWithoutExtension(normalizedTarget);
+        if (string.IsNullOrWhiteSpace(baseName)) return false;
+
+        Process[] candidates;
+        try { candidates = Process.GetProcessesByName(baseName); }
+        catch { return false; }
+
+        bool foundAlive = false;
+        foreach (var proc in candidates)
+        {
+            try
+            {
+                if (foundAlive) continue;
+                int pid = proc.Id;
+                if (pid <= 4) continue;
+
+                IntPtr handle = NativeMethods.OpenProcess(NativeMethods.ProcessQueryLimitedInformation, false, pid);
+                if (handle == IntPtr.Zero) continue;
+                try
+                {
+                    if (!GetExitCodeProcess(handle, out uint exitCode) || exitCode != StillActiveExitCode)
+                        continue;
+
+                    string? imagePath = QueryImagePathFromHandle(handle);
+                    if (!string.IsNullOrWhiteSpace(imagePath))
+                    {
+                        string normalizedImage;
+                        try { normalizedImage = Path.GetFullPath(imagePath); }
+                        catch { normalizedImage = imagePath.Trim(); }
+
+                        if (string.Equals(normalizedImage, normalizedTarget, StringComparison.OrdinalIgnoreCase))
+                        {
+                            foundAlive = true;
+                        }
+                    }
+                }
+                finally
+                {
+                    NativeMethods.CloseHandle(handle);
+                }
+            }
+            catch
+            {
+                // Process exited mid-check or access denied
+            }
+            finally
+            {
+                proc.Dispose();
+            }
+        }
+
+        return foundAlive;
+    }
     private readonly ConcurrentDictionary<int, ProcessInfo> _cache = new();
     private readonly ConcurrentDictionary<int, DateTimeOffset> _lastSeenUtc = new();
 

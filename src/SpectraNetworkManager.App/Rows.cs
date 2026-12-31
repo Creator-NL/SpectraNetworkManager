@@ -150,6 +150,8 @@ public sealed class ConnectionRow : INotifyPropertyChanged
 
     private long _bytesInSec;
     private long _bytesOutSec;
+    public long BytesInSec => _bytesInSec;
+    public long BytesOutSec => _bytesOutSec;
     public string SpeedIn => Display.Rate(_bytesInSec);
     public string SpeedOut => Display.Rate(_bytesOutSec);
 
@@ -191,6 +193,7 @@ public sealed class ProgramRow : INotifyPropertyChanged
     public SignatureInfo? Signature => _standing.Signature;
     public string Publisher => _standing.Signature?.Publisher ?? "";
     public bool IsTrusted => _standing.IsTrusted;
+    public bool IsSessionAllowed => _standing.IsSessionAllowed;
     public string Signer => _standing.Signature?.Describe() ?? (Path.Length > 0 ? "checking..." : "");
 
     /// <summary>A verified publisher that could be added to the trust list (and is not there yet).</summary>
@@ -205,6 +208,8 @@ public sealed class ProgramRow : INotifyPropertyChanged
         {
             if (_standing.Rule is { } rule)
                 return rule.Action == RuleAction.Block ? "BLOCKED" : "Allowed";
+            if (_standing.SessionAllow is { } session)
+                return session.FormatVerdict(DateTimeOffset.UtcNow);
             if (_standing.Signature is { IsAlarming: true } bad)
                 return bad.Status == SignatureStatus.Tampered ? "WARNING: signature broken" : "WARNING: untrusted signature";
             if (_standing.IsTrusted)
@@ -225,6 +230,8 @@ public sealed class ProgramRow : INotifyPropertyChanged
 
     private long _bytesInSec;
     private long _bytesOutSec;
+    public long BytesInSec => _bytesInSec;
+    public long BytesOutSec => _bytesOutSec;
     public string SpeedIn => Display.Rate(_bytesInSec);
     public string SpeedOut => Display.Rate(_bytesOutSec);
 
@@ -528,11 +535,25 @@ public sealed record DnsRow(string Time, string Client, string Domain, string Ty
         e.Detail ?? "",
         e.Milliseconds,
         e.Outcome == DnsOutcome.Blocked,
-        e.Outcome == DnsOutcome.Failed,
+        e.Outcome is DnsOutcome.Failed or DnsOutcome.Refused,
         e);
         row._callerProgram = caller;
         return row;
     }
+
+    public string ResultToolTip => Entry.Outcome switch
+    {
+        DnsOutcome.Blocked => $"BLOCKED (Sinkholed)\nDomain matched an active blocklist or custom block rule and was neutralized locally.\nDetail: {(string.IsNullOrWhiteSpace(Detail) ? "Sinkholed" : Detail)}",
+        DnsOutcome.Cached => $"CACHED (Instant 0 ms Local Hit)\nAnswered immediately from Spectra's local memory cache without sending an external DNS request.\nDetail: {(string.IsNullOrWhiteSpace(Detail) ? "Cached response" : Detail)}",
+        DnsOutcome.Forwarded => $"FORWARDED (Allowed & Resolved)\nNot on any blocklist — resolved via your configured upstream DNS server in {Ms} ms.\nDetail: {(string.IsNullOrWhiteSpace(Detail) ? "Resolved cleanly" : Detail)}",
+        DnsOutcome.Failed => $"FAILED (Upstream Timeout / Error)\nAll configured upstream DNS servers timed out or returned a server error (SERVFAIL).\nError detail: {(string.IsNullOrWhiteSpace(Detail) ? "Upstream unreachable or timed out" : Detail)}",
+        DnsOutcome.Refused => $"REFUSED (Blocked by Client / Rate Policy)\nQuery was refused by Spectra's client access policy or rate limiter.\nReason: {(string.IsNullOrWhiteSpace(Detail) ? "Policy refused" : Detail)}",
+        _ => $"Result: {Result}"
+    };
+
+    public string DetailToolTip => string.IsNullOrWhiteSpace(Detail)
+        ? "No additional answer or rule detail returned for this query."
+        : $"Full DNS Detail:\n{Detail}";
 
     public string TypeToolTip => (Type?.ToUpperInvariant() ?? "") switch
     {
@@ -540,12 +561,16 @@ public sealed record DnsRow(string Time, string Client, string Domain, string Ty
         "AAAA" => "AAAA (IPv6 Address Record)\nTranslates a domain name into a 128-bit IPv6 address (e.g. 2001:db8::1).",
         "PTR" => "PTR (Pointer / Reverse DNS)\nTranslates an IP address back into a hostname (reverse lookup, e.g. .ip6.arpa or .in-addr.arpa).",
         "HTTPS" => "HTTPS (Service Binding / RFC 9460)\nModern DNS record used by browsers to discover HTTP/3, TLS configurations, and encrypted parameters directly before connecting.",
+        "SVCB" => "SVCB (Service Binding / RFC 9460)\nGeneral-purpose service binding record providing connection endpoints and ALPN transport hints.",
+        "TLS-SNI" => "TLS-SNI (Encrypted HTTPS Hostname)\nHostname observed via TLS Server Name Indication through Spectra's LAN Gateway/Proxy for Smart TV & Mobile protection.",
+        "HTTP" => "HTTP (Plaintext Web Request)\nHostname observed via HTTP Host header through Spectra's LAN Gateway/Proxy.",
         "CNAME" => "CNAME (Canonical Name)\nAn alias that maps a domain name to another canonical domain name.",
         "MX" => "MX (Mail Exchange)\nDirects email traffic to the domain's mail servers.",
         "TXT" => "TXT (Text Record)\nCarries human or machine-readable text, commonly used for SPF, DKIM, and domain ownership verification.",
         "SRV" => "SRV (Service Record)\nSpecifies the location (hostname and port) of servers for specified services (LDAP, SIP, gaming, VoIP).",
         "SOA" => "SOA (Start of Authority)\nSupplies administrative information about a DNS zone (primary nameserver, admin contact, serial number).",
         "NS" => "NS (Name Server)\nDelegates a DNS zone to an authoritative name server.",
+        "CAA" => "CAA (Certificate Authority Authorization)\nSpecifies which Certificate Authorities are allowed to issue TLS certificates for this domain.",
         _ => $"DNS Query Type: {Type}"
     };
 
@@ -555,12 +580,16 @@ public sealed record DnsRow(string Time, string Client, string Domain, string Ty
         "AAAA" => "(IPv6 Address Lookup)",
         "PTR" => "(Reverse IP-to-Name Lookup)",
         "HTTPS" => "(Encrypted Web Service Binding)",
+        "SVCB" => "(Service Binding Lookup)",
+        "TLS-SNI" => "(LAN Gateway TLS SNI Host)",
+        "HTTP" => "(LAN Gateway HTTP Host)",
         "CNAME" => "(Domain Alias Redirect)",
         "MX" => "(Mail Server Exchange)",
         "TXT" => "(Domain Verification / SPF)",
         "SRV" => "(Service Locator)",
         "SOA" => "(Zone Authority)",
         "NS" => "(Authoritative Name Server)",
+        "CAA" => "(TLS CA Authorization)",
         _ => "(DNS Query)"
     };
 }
@@ -604,6 +633,7 @@ public sealed class TvMobileDeviceRow : INotifyPropertyChanged
     public string ProtectionBadge => _protection.BadgeText;
     public string ProtectionColor => _protection.StatusColor;
     public string ProtectionDesc => _protection.Description;
+    public SpectraNetworkManager.Core.Devices.ProtectionLevel ProtectionLevel => _protection.Level;
     public string AssignedGroup { get => _groupName; set { _groupName = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AssignedGroup))); } }
     public int TotalQueries => _protection.TotalQueries;
     public int BlockedQueries => _protection.BlockedQueries;

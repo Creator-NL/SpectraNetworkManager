@@ -39,6 +39,10 @@ public partial class App : System.Windows.Application
         // 0. Prevent WPF controls (TextBox overtype and DataGrid row edit) from swallowing Push-To-Talk keys like Insert
         DisableBuiltInInsertKeyCapture();
 
+        // 0.5 Enable native dark Windows titlebars & Esc-to-close on secondary windows globally
+        DarkWindowChrome.EnableGlobally();
+        ColumnHeaderTooltipRegistry.EnableGlobally();
+
         // 1. Global crash and unhandled exception logging
         SetupGlobalExceptionHandling();
 
@@ -323,11 +327,12 @@ public partial class App : System.Windows.Application
                 RotatingFileLogger.LogError("Safe Recovery: Failed to clear block decisions", ex);
             }
 
-            // Clear all IFEO execution lockouts (unblocks any quarantined programs)
+            // Clear all IFEO execution lockouts (unblocks any quarantined programs & temp uninstall locks)
             try
             {
                 removedLockouts = QuarantineManager.RemoveAllExecutionLockouts();
-                RotatingFileLogger.LogInfo($"Safe Recovery: Removed {removedLockouts} IFEO execution lockouts.");
+                SpectraNetworkManager.Platform.Windows.ControlledUninstall.UninstallAirGapController.TryRecoverOrphanedAirGapAndLocks();
+                RotatingFileLogger.LogInfo($"Safe Recovery: Removed {removedLockouts} IFEO execution lockouts and any orphaned Controlled Uninstall Air-Gap locks.");
             }
             catch (Exception ex)
             {

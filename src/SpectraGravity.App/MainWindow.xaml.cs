@@ -470,7 +470,13 @@ public partial class MainWindow : Window
                     });
                 });
             }
-            // 8. Edit Model in GGUF Editor
+            // 8. Delete Local Model
+            else if (raw.StartsWith("UE_DELETE_MODEL:", StringComparison.Ordinal))
+            {
+                var filename = raw["UE_DELETE_MODEL:".Length..].Trim();
+                _ = HandleDeleteModelAsync(filename);
+            }
+            // 9. Edit Model in GGUF Editor
             else if (raw.StartsWith("UE_EDIT_MODEL:", StringComparison.Ordinal))
             {
                 NavigateTo("SpectraGGUFEditor.html", NavGgufBtn);
@@ -566,6 +572,62 @@ public partial class MainWindow : Window
             };
             var json = JsonSerializer.Serialize(errPayload);
             WebBrowser.CoreWebView2?.ExecuteScriptAsync($"window.updateFromUE && window.updateFromUE({JsonSerializer.Serialize(json)});");
+        }
+    }
+
+    private async Task HandleDeleteModelAsync(string requestedFilename)
+    {
+        try
+        {
+            var safeFileName = Path.GetFileName(requestedFilename);
+            if (string.IsNullOrWhiteSpace(safeFileName))
+            {
+                AppendLog("[DELETE ERROR] Invalid model filename.");
+                return;
+            }
+
+            var targetPath = GetLocalGgufModels().FirstOrDefault(p =>
+                string.Equals(Path.GetFileName(p), safeFileName, StringComparison.OrdinalIgnoreCase));
+
+            if (string.IsNullOrEmpty(targetPath) || !File.Exists(targetPath))
+            {
+                AppendLog($"[DELETE ERROR] Model file not found in local storage: {safeFileName}");
+                return;
+            }
+
+            bool wasActive = App.Engine.IsLoaded &&
+                (string.Equals(App.Engine.CurrentModelPath, targetPath, StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(App.Engine.CurrentModelName, safeFileName, StringComparison.OrdinalIgnoreCase));
+
+            if (wasActive)
+            {
+                AppendLog($"[DELETE] Unloading active model '{safeFileName}' before deletion...");
+                await App.Engine.UnloadModelAsync();
+            }
+
+            await Task.Run(() => File.Delete(targetPath));
+            AppendLog($"[DELETE COMPLETE] Removed model file: {targetPath}");
+
+            var settings = App.Profiles.LoadProfile("Spectra System");
+            if (settings != null &&
+                !string.IsNullOrWhiteSpace(settings.ModelPath) &&
+                string.Equals(Path.GetFileName(settings.ModelPath), safeFileName, StringComparison.OrdinalIgnoreCase))
+            {
+                settings.ModelPath = string.Empty;
+                App.Profiles.SaveProfile(settings.ActiveProfileName ?? "Spectra System", settings);
+            }
+
+            await Dispatcher.InvokeAsync(() =>
+            {
+                UpdateEngineStatus(App.Engine.IsLoaded);
+                SendSettingsToWebUi();
+                SendLocalModelsToWebUi();
+            });
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"[DELETE FAILED] Could not delete '{requestedFilename}': {ex.Message}");
+            await Dispatcher.InvokeAsync(SendLocalModelsToWebUi);
         }
     }
 

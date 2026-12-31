@@ -85,8 +85,19 @@
       <!-- Preset Models -->
       <div class="panel" data-label="PRESETS">
         <div class="panel-header">
-          <span class="panel-title">LLM CORES</span>
+          <span class="panel-title">LLM CORES <span id="presetCountBadge" style="font-size:10px; color:var(--cyan); margin-left:6px;"></span></span>
           <button class="panel-btn" onclick="refreshPresets()">⟳ REFRESH</button>
+        </div>
+        <div class="preset-toolbar">
+          <input type="text" id="presetSearch" class="neon-input full" placeholder="Filter models (e.g. Qwen3, Gemma 4, Coder, 70B, CPU)..." oninput="onPresetFilterChange()">
+          <div class="tier-filters" id="tierFilters">
+            <button class="tier-pill active" data-tier="all" onclick="setTierFilter('all')">ALL</button>
+            <button class="tier-pill" data-tier="light" onclick="setTierFilter('light')">CPU / 4 GB</button>
+            <button class="tier-pill" data-tier="mid" onclick="setTierFilter('mid')">8 GB GPU</button>
+            <button class="tier-pill" data-tier="high" onclick="setTierFilter('high')">12–16 GB</button>
+            <button class="tier-pill" data-tier="pro" onclick="setTierFilter('pro')">24–32 GB</button>
+            <button class="tier-pill" data-tier="ultra" onclick="setTierFilter('ultra')">48 GB+ / 70B</button>
+          </div>
         </div>
         <div class="panel-body">
           <div class="preset-models-list" id="presetModelsList">
@@ -172,6 +183,6 @@
 <!-- Tooltip -->
 <div id="tooltip" class="tooltip"></div>
 
-<script src="./SpectraModelManager.js?v=4"></script>
+<script src="./SpectraModelManager.js?v=5"></script>
 </body>
 </html>

@@ -35,10 +35,22 @@ public class DnsServerEndToEndTests : IDisposable
     private DnsServer StartServer()
     {
         var filter = _filterBuilder.Build();
-        var server = new DnsServer(_settings, () => filter, _fakeUpstream, _cache, _activity);
-        server.Start();
-        _server = server;
-        return server;
+        for (int attempt = 0; attempt < 10; attempt++)
+        {
+            var server = new DnsServer(_settings, () => filter, _fakeUpstream, _cache, _activity);
+            try
+            {
+                server.Start();
+                _server = server;
+                return server;
+            }
+            catch (SocketException ex) when (_settings.Port == 0 && ex.SocketErrorCode == SocketError.AddressAlreadyInUse && attempt < 9)
+            {
+                server.Dispose();
+            }
+        }
+
+        throw new InvalidOperationException("Could not find a free UDP+TCP port pair for test DnsServer.");
     }
 
     private static async Task<byte[]> QueryServerUdpAsync(IPEndPoint serverEndpoint, string domain, ushort type, ushort id = 1234)

@@ -60,7 +60,7 @@
 
                     <TextBlock Margin="0,18,0,4" Text="WHAT SPECTRANETWORKMANAGER DOES" FontWeight="SemiBold" Foreground="{StaticResource Cyan}"/>
                     <TextBlock TextWrapping="Wrap" FontSize="12.5" Foreground="{StaticResource Muted}" LineHeight="19"
-                               Text="SpectraNetworkManager monitors every incoming and outgoing TCP/UDP connection, verifies digital signatures (Authenticode) of running executables, manages Windows Firewall rules with pinpoint precision, and provides a high-performance local DNS sinkhole to block tracking domains before they leave your computer."/>
+                               Text="SpectraNetworkManager monitors every incoming and outgoing TCP/UDP connection, verifies Authenticode digital signatures, manages Windows Firewall rules with pinpoint precision, runs a high-speed local DNS ad/tracker sinkhole, tracks installations &amp; air-gapped Controlled Uninstalls, and includes local Spectra AI forensics that run cleanly on both NVIDIA RTX GPUs and normal CPU/RAM laptops."/>
 
                     <Border Background="{StaticResource PanelAlt}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Margin="0,16,0,0" Padding="12,10">
                         <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource Cyan}"

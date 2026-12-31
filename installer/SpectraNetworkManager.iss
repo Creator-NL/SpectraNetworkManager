@@ -3,7 +3,7 @@
 ; Biohazard Corp / Creator-NL
 
 #define MyAppName "SpectraNetworkManager"
-#define MyAppVersion "2.6.5"
+#define MyAppVersion "2.7.0"
 #define MyAppPublisher "Biohazard Corp / Creator-NL"
 #define MyAppURL "https://github.com/Creator-NL/SpectraNetworkManager"
 #define MyAppExeName "SpectraNetworkManager.exe"

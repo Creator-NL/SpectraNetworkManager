@@ -31,10 +31,12 @@
             <WrapPanel VerticalAlignment="Center">
                 <RadioButton x:Name="ModeDownloadRadio" Content="⬇️ Download Limiter" GroupName="trafficDirMode"
                              IsChecked="True" Margin="2,0,18,0" FontSize="12" FontWeight="Bold"
-                             Foreground="{StaticResource Cyan}" Checked="OnDirectionTabChanged"/>
+                             Foreground="{StaticResource Cyan}" Checked="OnDirectionTabChanged"
+                             ToolTip="Configure the maximum inbound download speed for this program."/>
                 <RadioButton x:Name="ModeUploadRadio" Content="⬆️ Upload Limiter" GroupName="trafficDirMode"
                              Margin="0,0,8,0" FontSize="12" FontWeight="Bold"
-                             Foreground="{StaticResource Magenta}" Checked="OnDirectionTabChanged"/>
+                             Foreground="{StaticResource Magenta}" Checked="OnDirectionTabChanged"
+                             ToolTip="Configure the maximum outbound upload speed for this program using Windows QoS policy."/>
             </WrapPanel>
         </Border>
 
@@ -86,7 +88,8 @@
                                      GotFocus="OnCustomInputFocused" TextChanged="OnCustomValueChanged"
                                      ToolTip="Enter custom speed value"/>
                             <ComboBox x:Name="CustomUnitCombo" Width="85" Height="26" VerticalAlignment="Center"
-                                      Margin="0,0,0,4" SelectedIndex="2" SelectionChanged="OnCustomUnitChanged">
+                                      Margin="0,0,0,4" SelectedIndex="2" SelectionChanged="OnCustomUnitChanged"
+                                      ToolTip="Select the bandwidth unit for your custom speed limit (Kbps, Mbps, or MB/s).">
                                 <ComboBoxItem Content="Kbps"/>
                                 <ComboBoxItem Content="Mbps"/>
                                 <ComboBoxItem Content="MB/s"/>
@@ -100,8 +103,10 @@
         <!-- Footer -->
         <DockPanel Grid.Row="3" Margin="0,12,0,0" LastChildFill="False">
             <Button DockPanel.Dock="Right" Content="Apply Limits" Click="OnApplyClick"
-                    Padding="14,5" FontWeight="SemiBold" Foreground="{StaticResource Cyan}" Margin="8,0,0,0"/>
-            <Button DockPanel.Dock="Right" Content="Cancel" Click="OnCancelClick" Padding="12,5"/>
+                    Padding="14,5" FontWeight="SemiBold" Foreground="{StaticResource Cyan}" Margin="8,0,0,0"
+                    ToolTip="Save and immediately enforce the selected Download and/or Upload speed caps for this executable."/>
+            <Button DockPanel.Dock="Right" Content="Cancel" Click="OnCancelClick" Padding="12,5"
+                    ToolTip="Close without changing this program's traffic limits (Esc)."/>
             <Button x:Name="ResetBothButton" DockPanel.Dock="Left" Content="♾️ Clear Both" Click="OnResetBothClick"
                     Padding="10,5" Margin="0,0,10,0" Foreground="{StaticResource Amber}"
                     ToolTip="Reset both Download and Upload speed limits to Unrestricted"/>

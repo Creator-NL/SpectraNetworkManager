@@ -117,6 +117,38 @@ public partial class QuickStartGuideWindow : Window
         Close();
     }
 
+    private void OnJumpDns(object sender, RoutedEventArgs e)
+    {
+        CaptureSelections();
+        NavigateSectionKey = "Dns";
+        DialogResult = true;
+        Close();
+    }
+
+    private void OnJumpControlledInstall(object sender, RoutedEventArgs e)
+    {
+        CaptureSelections();
+        NavigateSectionKey = "ControlledInstall";
+        DialogResult = true;
+        Close();
+    }
+
+    private void OnJumpControlledUninstall(object sender, RoutedEventArgs e)
+    {
+        CaptureSelections();
+        NavigateSectionKey = "ControlledUninstall";
+        DialogResult = true;
+        Close();
+    }
+
+    private void OnJumpBrowserGuard(object sender, RoutedEventArgs e)
+    {
+        CaptureSelections();
+        NavigateSectionKey = "BrowserGuard";
+        DialogResult = true;
+        Close();
+    }
+
     private void OnJumpSentinel(object sender, RoutedEventArgs e)
     {
         CaptureSelections();

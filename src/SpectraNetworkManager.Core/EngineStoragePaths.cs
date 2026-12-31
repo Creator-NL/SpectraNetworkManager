@@ -55,6 +55,8 @@ public static class EngineStoragePaths
 
     public static string RulesPath => GetMigratedPath("rules.json");
     public static string StrictModePath => GetMigratedPath("strict-mode.json");
+    public static string SessionAllowsPath => GetMigratedPath("session-allows.json");
+    public static string StrictOutboundHistoryPath => GetMigratedPath("strict-outbound-history.json");
     public static string SignatureCachePath => GetMigratedPath("signature-cache.json");
     public static string HashCachePath => GetMigratedPath("hash-cache.json");
     public static string IpIntelCachePath => GetMigratedPath("ip-intel-cache.json");
@@ -83,6 +85,31 @@ public static class EngineStoragePaths
             return dir;
         }
     }
+    public static string ControlledUninstallsDirectory
+    {
+        get
+        {
+            string dir = Path.Combine(BaseDirectory, "controlled-uninstalls");
+            if (!Directory.Exists(dir))
+            {
+                try { Directory.CreateDirectory(dir); } catch { }
+            }
+            return dir;
+        }
+    }
+    public static string ControlledUninstallBackupsDirectory
+    {
+        get
+        {
+            string dir = Path.Combine(ControlledUninstallsDirectory, "backups");
+            if (!Directory.Exists(dir))
+            {
+                try { Directory.CreateDirectory(dir); } catch { }
+            }
+            return dir;
+        }
+    }
+    public static string ControlledUninstallAirGapStatePath => GetMigratedPath("controlled-uninstall-airgap.json");
     public static string BrowserSessionsDirectory
     {
         get

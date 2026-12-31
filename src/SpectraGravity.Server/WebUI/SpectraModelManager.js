@@ -2,29 +2,69 @@
 
 const presets = {
   llms: [
-    { name: "Llama 3 8B Instruct", file: "llama-3-8b-instruct.Q4_K_M.gguf", size: "4.92 GB", url: "https://huggingface.co/lmstudio-community/Meta-Llama-3-8B-Instruct-GGUF/resolve/main/Meta-Llama-3-8B-Instruct-Q4_K_M.gguf" },
-    { name: "Llama 3.2 3B (Low Memory)", file: "llama3.2-3b.gguf", size: "1.95 GB", url: "https://huggingface.co/bartowski/Llama-3.2-3B-Instruct-GGUF/resolve/main/Llama-3.2-3B-Instruct-Q4_K_M.gguf" },
-    { name: "Phi-3 Mini 4K", file: "phi-3-mini-4k-instruct-q4.gguf", size: "2.39 GB", url: "https://huggingface.co/microsoft/Phi-3-mini-4k-instruct-gguf/resolve/main/Phi-3-mini-4k-instruct-q4.gguf" },
-    { name: "Qwen 2.5 7B", file: "qwen2.5-7b-instruct-q4_k_m.gguf", size: "4.45 GB", url: "https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF/resolve/main/qwen2.5-7b-instruct-q4_k_m.gguf" },
-    { name: "Gemma 4 (Q8)", file: "google_gemma-4-E2B-it-Q8_0.gguf", size: "4.63 GB", url: "https://huggingface.co/bartowski/gemma-4-E2B-it-GGUF/resolve/main/google_gemma-4-E2B-it-Q8_0.gguf" },
-    { name: "Qwen 2 Audio 7B", file: "Qwen2-Audio-7B-Instruct.Q4_K_M.gguf", size: "4.5 GB", url: "https://huggingface.co/Qwen/Qwen2-Audio-7B-Instruct-GGUF/resolve/main/Qwen2-Audio-7B-Instruct.Q4_K_M.gguf" },
-    { name: "Llama 3.1 8B Instruct", file: "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf", size: "4.92 GB", url: "https://huggingface.co/bartowski/Meta-Llama-3.1-8B-Instruct-GGUF/resolve/main/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf" },
-    { name: "Llama 3.2 1B Instruct", file: "Llama-3.2-1B-Instruct-Q4_K_M.gguf", size: "0.9 GB", url: "https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/resolve/main/Llama-3.2-1B-Instruct-Q4_K_M.gguf" },
-    { name: "DeepSeek R1 Qwen 7B", file: "DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf", size: "4.7 GB", url: "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-7B-GGUF/resolve/main/DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf" },
-    { name: "Phi-3.5 Mini Instruct", file: "Phi-3.5-mini-instruct-Q4_K_M.gguf", size: "2.4 GB", url: "https://huggingface.co/bartowski/Phi-3.5-mini-instruct-GGUF/resolve/main/Phi-3.5-mini-instruct-Q4_K_M.gguf" },
-    { name: "Qwen 2.5 14B Instruct (Q6_K)", file: "Qwen2.5-14B-Instruct-Q6_K.gguf", size: "12.1 GB", url: "https://huggingface.co/bartowski/Qwen2.5-14B-Instruct-GGUF/resolve/main/Qwen2.5-14B-Instruct-Q6_K.gguf" },
-    { name: "Qwen 2.5 32B Instruct (Q4_K)", file: "Qwen2.5-32B-Instruct-Q4_K_M.gguf", size: "19.9 GB", url: "https://huggingface.co/bartowski/Qwen2.5-32B-Instruct-GGUF/resolve/main/Qwen2.5-32B-Instruct-Q4_K_M.gguf" },
-    { name: "Command-R 35B (Q4_K_M)", file: "c4ai-command-r-v01-Q4_K_M.gguf", size: "21.5 GB", url: "https://huggingface.co/bartowski/c4ai-command-r-v01-GGUF/resolve/main/c4ai-command-r-v01-Q4_K_M.gguf" }
+    // ── ULTRA-LIGHT / CPU & LOW-RAM LAPTOPS (0.37 – 2.33 GB) ──────────
+    { name: "Qwen 2.5 0.5B Instruct", file: "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf", size: "0.37 GB", tier: "light", tierLabel: "CPU / 2 GB", url: "https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf" },
+    { name: "Llama 3.2 1B Instruct", file: "Llama-3.2-1B-Instruct-Q4_K_M.gguf", size: "0.75 GB", tier: "light", tierLabel: "CPU / 2 GB", url: "https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/resolve/main/Llama-3.2-1B-Instruct-Q4_K_M.gguf" },
+    { name: "Qwen 2.5 1.5B Instruct", file: "Qwen2.5-1.5B-Instruct-Q4_K_M.gguf", size: "0.92 GB", tier: "light", tierLabel: "CPU / 4 GB", url: "https://huggingface.co/bartowski/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/Qwen2.5-1.5B-Instruct-Q4_K_M.gguf" },
+    { name: "Qwen 3 1.7B", file: "Qwen_Qwen3-1.7B-Q4_K_M.gguf", size: "1.19 GB", tier: "light", tierLabel: "CPU / 4 GB", url: "https://huggingface.co/bartowski/Qwen_Qwen3-1.7B-GGUF/resolve/main/Qwen_Qwen3-1.7B-Q4_K_M.gguf" },
+    { name: "Qwen 2.5 3B Instruct", file: "Qwen2.5-3B-Instruct-Q4_K_M.gguf", size: "1.80 GB", tier: "light", tierLabel: "CPU / 4 GB", url: "https://huggingface.co/bartowski/Qwen2.5-3B-Instruct-GGUF/resolve/main/Qwen2.5-3B-Instruct-Q4_K_M.gguf" },
+    { name: "Llama 3.2 3B (Low Memory)", file: "llama3.2-3b.gguf", size: "1.88 GB", tier: "light", tierLabel: "CPU / 4 GB", url: "https://huggingface.co/bartowski/Llama-3.2-3B-Instruct-GGUF/resolve/main/Llama-3.2-3B-Instruct-Q4_K_M.gguf" },
+    { name: "Phi-3 Mini 4K", file: "phi-3-mini-4k-instruct-q4.gguf", size: "2.23 GB", tier: "light", tierLabel: "CPU / 4 GB", url: "https://huggingface.co/microsoft/Phi-3-mini-4k-instruct-gguf/resolve/main/Phi-3-mini-4k-instruct-q4.gguf" },
+    { name: "Phi-3.5 Mini Instruct", file: "Phi-3.5-mini-instruct-Q4_K_M.gguf", size: "2.23 GB", tier: "light", tierLabel: "CPU / 4 GB", url: "https://huggingface.co/bartowski/Phi-3.5-mini-instruct-GGUF/resolve/main/Phi-3.5-mini-instruct-Q4_K_M.gguf" },
+    { name: "Gemma 3 4B Instruct", file: "google_gemma-3-4b-it-Q4_K_M.gguf", size: "2.32 GB", tier: "light", tierLabel: "CPU / 6 GB", url: "https://huggingface.co/bartowski/google_gemma-3-4b-it-GGUF/resolve/main/google_gemma-3-4b-it-Q4_K_M.gguf" },
+    { name: "Qwen 3 4B", file: "Qwen_Qwen3-4B-Q4_K_M.gguf", size: "2.33 GB", tier: "light", tierLabel: "CPU / 6 GB", url: "https://huggingface.co/bartowski/Qwen_Qwen3-4B-GGUF/resolve/main/Qwen_Qwen3-4B-Q4_K_M.gguf" },
+
+    // ── MID-RANGE / 8 GB GPU SWEET SPOT (4.36 – 5.03 GB) ──────────────
+    { name: "Qwen 2.5 7B Instruct", file: "Qwen2.5-7B-Instruct-Q4_K_M.gguf", size: "4.36 GB", tier: "mid", tierLabel: "8 GB GPU", url: "https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF/resolve/main/Qwen2.5-7B-Instruct-Q4_K_M.gguf" },
+    { name: "Qwen 2.5 Coder 7B Instruct", file: "Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf", size: "4.36 GB", tier: "mid", tierLabel: "8 GB GPU", url: "https://huggingface.co/bartowski/Qwen2.5-Coder-7B-Instruct-GGUF/resolve/main/Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf" },
+    { name: "DeepSeek R1 Qwen 7B", file: "DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf", size: "4.36 GB", tier: "mid", tierLabel: "8 GB GPU", url: "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-7B-GGUF/resolve/main/DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf" },
+    { name: "Qwen 2 Audio 7B", file: "Qwen2-Audio-7B-Instruct-Q4_K_M.gguf", size: "4.57 GB", tier: "mid", tierLabel: "8 GB GPU", url: "https://huggingface.co/second-state/Qwen2-Audio-7B-Instruct-GGUF/resolve/main/Qwen2-Audio-7B-Instruct-Q4_K_M.gguf" },
+    { name: "Llama 3.1 8B Instruct", file: "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf", size: "4.58 GB", tier: "mid", tierLabel: "8 GB GPU", url: "https://huggingface.co/bartowski/Meta-Llama-3.1-8B-Instruct-GGUF/resolve/main/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf" },
+    { name: "Llama 3 8B Instruct", file: "llama-3-8b-instruct.Q4_K_M.gguf", size: "4.58 GB", tier: "mid", tierLabel: "8 GB GPU", url: "https://huggingface.co/lmstudio-community/Meta-Llama-3-8B-Instruct-GGUF/resolve/main/Meta-Llama-3-8B-Instruct-Q4_K_M.gguf" },
+    { name: "Gemma 4 E2B (Q8_0)", file: "google_gemma-4-E2B-it-Q8_0.gguf", size: "4.63 GB", tier: "mid", tierLabel: "8 GB GPU", url: "https://huggingface.co/bartowski/google_gemma-4-E2B-it-GGUF/resolve/main/google_gemma-4-E2B-it-Q8_0.gguf" },
+    { name: "Qwen 3 8B", file: "Qwen_Qwen3-8B-Q4_K_M.gguf", size: "4.68 GB", tier: "mid", tierLabel: "8 GB GPU", url: "https://huggingface.co/bartowski/Qwen_Qwen3-8B-GGUF/resolve/main/Qwen_Qwen3-8B-Q4_K_M.gguf" },
+    { name: "Gemma 4 E4B (Q4_K_M)", file: "google_gemma-4-E4B-it-Q4_K_M.gguf", size: "5.03 GB", tier: "mid", tierLabel: "8 GB GPU", url: "https://huggingface.co/bartowski/google_gemma-4-E4B-it-GGUF/resolve/main/google_gemma-4-E4B-it-Q4_K_M.gguf" },
+
+    // ── HIGH-END / 12–16 GB GPU SWEET SPOT (6.80 – 13.35 GB) ──────────
+    { name: "Gemma 3 12B Instruct", file: "google_gemma-3-12b-it-Q4_K_M.gguf", size: "6.80 GB", tier: "high", tierLabel: "12 GB GPU", url: "https://huggingface.co/bartowski/google_gemma-3-12b-it-GGUF/resolve/main/google_gemma-3-12b-it-Q4_K_M.gguf" },
+    { name: "Mistral Nemo 12B Instruct", file: "Mistral-Nemo-Instruct-2407-Q4_K_M.gguf", size: "6.96 GB", tier: "high", tierLabel: "12 GB GPU", url: "https://huggingface.co/bartowski/Mistral-Nemo-Instruct-2407-GGUF/resolve/main/Mistral-Nemo-Instruct-2407-Q4_K_M.gguf" },
+    { name: "Qwen 2.5 Coder 14B Instruct", file: "Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf", size: "8.37 GB", tier: "high", tierLabel: "12–16 GB", url: "https://huggingface.co/bartowski/Qwen2.5-Coder-14B-Instruct-GGUF/resolve/main/Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf" },
+    { name: "DeepSeek R1 Qwen 14B", file: "DeepSeek-R1-Distill-Qwen-14B-Q4_K_M.gguf", size: "8.37 GB", tier: "high", tierLabel: "12–16 GB", url: "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-14B-GGUF/resolve/main/DeepSeek-R1-Distill-Qwen-14B-Q4_K_M.gguf" },
+    { name: "Qwen 3 14B", file: "Qwen_Qwen3-14B-Q4_K_M.gguf", size: "8.38 GB", tier: "high", tierLabel: "12–16 GB", url: "https://huggingface.co/bartowski/Qwen_Qwen3-14B-GGUF/resolve/main/Qwen_Qwen3-14B-Q4_K_M.gguf" },
+    { name: "Phi-4 14B", file: "phi-4-Q4_K_M.gguf", size: "8.43 GB", tier: "high", tierLabel: "12–16 GB", url: "https://huggingface.co/bartowski/phi-4-GGUF/resolve/main/phi-4-Q4_K_M.gguf" },
+    { name: "Qwen 2.5 14B Instruct (Q6_K)", file: "Qwen2.5-14B-Instruct-Q6_K.gguf", size: "11.29 GB", tier: "high", tierLabel: "16 GB GPU", url: "https://huggingface.co/bartowski/Qwen2.5-14B-Instruct-GGUF/resolve/main/Qwen2.5-14B-Instruct-Q6_K.gguf" },
+    { name: "Mistral Small 24B Instruct 2501", file: "Mistral-Small-24B-Instruct-2501-Q4_K_M.gguf", size: "13.35 GB", tier: "high", tierLabel: "16 GB GPU", url: "https://huggingface.co/bartowski/Mistral-Small-24B-Instruct-2501-GGUF/resolve/main/Mistral-Small-24B-Instruct-2501-Q4_K_M.gguf" },
+
+    // ── ENTHUSIAST / 24–32 GB GPU OR HIGH-RAM (15.41 – 20.05 GB) ──────
+    { name: "Gemma 3 27B Instruct", file: "google_gemma-3-27b-it-Q4_K_M.gguf", size: "15.41 GB", tier: "pro", tierLabel: "24 GB GPU", url: "https://huggingface.co/bartowski/google_gemma-3-27b-it-GGUF/resolve/main/google_gemma-3-27b-it-Q4_K_M.gguf" },
+    { name: "Gemma 4 26B-A4B MoE", file: "google_gemma-4-26B-A4B-it-Q4_K_M.gguf", size: "15.87 GB", tier: "pro", tierLabel: "24 GB / MoE", url: "https://huggingface.co/bartowski/google_gemma-4-26B-A4B-it-GGUF/resolve/main/google_gemma-4-26B-A4B-it-Q4_K_M.gguf" },
+    { name: "Qwen 3 30B-A3B MoE", file: "Qwen_Qwen3-30B-A3B-Q4_K_M.gguf", size: "17.35 GB", tier: "pro", tierLabel: "24 GB / MoE", url: "https://huggingface.co/bartowski/Qwen_Qwen3-30B-A3B-GGUF/resolve/main/Qwen_Qwen3-30B-A3B-Q4_K_M.gguf" },
+    { name: "Gemma 4 31B Instruct", file: "google_gemma-4-31B-it-Q4_K_M.gguf", size: "18.25 GB", tier: "pro", tierLabel: "24 GB GPU", url: "https://huggingface.co/bartowski/google_gemma-4-31B-it-GGUF/resolve/main/google_gemma-4-31B-it-Q4_K_M.gguf" },
+    { name: "Qwen 3 32B", file: "Qwen_Qwen3-32B-Q4_K_M.gguf", size: "18.40 GB", tier: "pro", tierLabel: "24 GB GPU", url: "https://huggingface.co/bartowski/Qwen_Qwen3-32B-GGUF/resolve/main/Qwen_Qwen3-32B-Q4_K_M.gguf" },
+    { name: "Qwen 2.5 32B Instruct (Q4_K)", file: "Qwen2.5-32B-Instruct-Q4_K_M.gguf", size: "18.49 GB", tier: "pro", tierLabel: "24 GB GPU", url: "https://huggingface.co/bartowski/Qwen2.5-32B-Instruct-GGUF/resolve/main/Qwen2.5-32B-Instruct-Q4_K_M.gguf" },
+    { name: "Qwen 2.5 Coder 32B Instruct", file: "Qwen2.5-Coder-32B-Instruct-Q4_K_M.gguf", size: "18.49 GB", tier: "pro", tierLabel: "24 GB GPU", url: "https://huggingface.co/bartowski/Qwen2.5-Coder-32B-Instruct-GGUF/resolve/main/Qwen2.5-Coder-32B-Instruct-Q4_K_M.gguf" },
+    { name: "DeepSeek R1 Qwen 32B", file: "DeepSeek-R1-Distill-Qwen-32B-Q4_K_M.gguf", size: "18.49 GB", tier: "pro", tierLabel: "24 GB GPU", url: "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-32B-GGUF/resolve/main/DeepSeek-R1-Distill-Qwen-32B-Q4_K_M.gguf" },
+    { name: "Command-R 35B (Q4_K_M)", file: "c4ai-command-r-v01-Q4_K_M.gguf", size: "20.05 GB", tier: "pro", tierLabel: "24–32 GB", url: "https://huggingface.co/bartowski/c4ai-command-r-v01-GGUF/resolve/main/c4ai-command-r-v01-Q4_K_M.gguf" },
+
+    // ── WORKSTATION / 48 GB+ VRAM OR 64 GB+ RAM (35.30 – 44.16 GB) ────
+    { name: "Llama 3.3 70B Instruct (IQ4_XS)", file: "Llama-3.3-70B-Instruct-IQ4_XS.gguf", size: "35.30 GB", tier: "ultra", tierLabel: "48 GB+ / 64 GB RAM", url: "https://huggingface.co/bartowski/Llama-3.3-70B-Instruct-GGUF/resolve/main/Llama-3.3-70B-Instruct-IQ4_XS.gguf" },
+    { name: "Qwen 2.5 72B Instruct (IQ4_XS)", file: "Qwen2.5-72B-Instruct-IQ4_XS.gguf", size: "36.98 GB", tier: "ultra", tierLabel: "48 GB+ / 64 GB RAM", url: "https://huggingface.co/bartowski/Qwen2.5-72B-Instruct-GGUF/resolve/main/Qwen2.5-72B-Instruct-IQ4_XS.gguf" },
+    { name: "Llama 3.3 70B Instruct (Q4_K_M)", file: "Llama-3.3-70B-Instruct-Q4_K_M.gguf", size: "39.60 GB", tier: "ultra", tierLabel: "48 GB+ / 64 GB RAM", url: "https://huggingface.co/bartowski/Llama-3.3-70B-Instruct-GGUF/resolve/main/Llama-3.3-70B-Instruct-Q4_K_M.gguf" },
+    { name: "DeepSeek R1 Llama 70B (Q4_K_M)", file: "DeepSeek-R1-Distill-Llama-70B-Q4_K_M.gguf", size: "39.60 GB", tier: "ultra", tierLabel: "48 GB+ / 64 GB RAM", url: "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Llama-70B-GGUF/resolve/main/DeepSeek-R1-Distill-Llama-70B-Q4_K_M.gguf" },
+    { name: "Qwen 2.5 72B Instruct (Q4_K_M)", file: "Qwen2.5-72B-Instruct-Q4_K_M.gguf", size: "44.16 GB", tier: "ultra", tierLabel: "64 GB+ VRAM/RAM", url: "https://huggingface.co/bartowski/Qwen2.5-72B-Instruct-GGUF/resolve/main/Qwen2.5-72B-Instruct-Q4_K_M.gguf" }
   ],
   modules: [
-    { name: "Gemma 4 Vision Proj", file: "google_gemma-4-E2B-it-f16-mmproj.gguf", size: "800 MB", url: "https://huggingface.co/bartowski/gemma-4-E2B-it-GGUF/resolve/main/google_gemma-4-E2B-it-f16-mmproj.gguf" },
-    { name: "Qwen 2 Audio Proj", file: "Qwen2-Audio-7B-Instruct.mmproj-f16.gguf", size: "800 MB", url: "https://huggingface.co/Qwen/Qwen2-Audio-7B-Instruct-GGUF/resolve/main/Qwen2-Audio-7B-Instruct.mmproj-f16.gguf" },
-    { name: "Llama 3.2 11B Vision", file: "Llama-3.2-11B-Vision-Instruct-mmproj-f16.gguf", size: "900 MB", url: "https://huggingface.co/bartowski/Llama-3.2-11B-Vision-Instruct-GGUF/resolve/main/Llama-3.2-11B-Vision-Instruct-mmproj-f16.gguf" }
+    { name: "Gemma 4 E2B Vision Proj", file: "mmproj-google_gemma-4-E2B-it-f16.gguf", size: "940 MB", url: "https://huggingface.co/bartowski/google_gemma-4-E2B-it-GGUF/resolve/main/mmproj-google_gemma-4-E2B-it-f16.gguf" },
+    { name: "Gemma 4 E4B Vision Proj", file: "mmproj-google_gemma-4-E4B-it-f16.gguf", size: "944 MB", url: "https://huggingface.co/bartowski/google_gemma-4-E4B-it-GGUF/resolve/main/mmproj-google_gemma-4-E4B-it-f16.gguf" },
+    { name: "Gemma 3 4B Vision Proj", file: "mmproj-google_gemma-3-4b-it-f16.gguf", size: "812 MB", url: "https://huggingface.co/bartowski/google_gemma-3-4b-it-GGUF/resolve/main/mmproj-google_gemma-3-4b-it-f16.gguf" },
+    { name: "Gemma 3 12B Vision Proj", file: "mmproj-google_gemma-3-12b-it-f16.gguf", size: "815 MB", url: "https://huggingface.co/bartowski/google_gemma-3-12b-it-GGUF/resolve/main/mmproj-google_gemma-3-12b-it-f16.gguf" },
+    { name: "Gemma 3 27B Vision Proj", file: "mmproj-google_gemma-3-27b-it-f16.gguf", size: "818 MB", url: "https://huggingface.co/bartowski/google_gemma-3-27b-it-GGUF/resolve/main/mmproj-google_gemma-3-27b-it-f16.gguf" }
   ]
 };
 
 let localModels = [];
 let activeDownloads = {};
+let activeTierFilter = "all";
 
 // ─── BOOT SEQUENCE ──────────────────────────────────────────────────────
 window.addEventListener('DOMContentLoaded', () => {
@@ -41,14 +81,11 @@ window.addEventListener('DOMContentLoaded', () => {
     mainUI.classList.remove('hidden');
     setTimeout(() => {
       overlay.remove();
-      // initUI(); // initUI is already called below
-      // initBootCanvas(); // DISABLE CANVAS TO CHECK FOR LEAKS
       initUI();
-      // Communicate with Unreal
       if (window.ue && window.ue.ue_mcp) {
         window.ue.ue_mcp.ready();
       } else {
-        console.log("UE_READY"); // Fallback
+        console.log("UE_READY");
       }
     }, 600);
   }, 2400);
@@ -60,7 +97,7 @@ function initUI() {
   setInterval(updateClock, 1000);
   renderPresets();
   addLog('SYS', 'Model Manager UI initialized');
-  addLog('BRIDGE', 'Awaiting UE commands...');
+  addLog('BRIDGE', 'Awaiting core commands...');
 }
 
 // ─── CLOCK ──────────────────────────────────────────────────────────────
@@ -71,25 +108,66 @@ function updateClock() {
     `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
 }
 
+// ─── PRESET FILTERS ─────────────────────────────────────────────────────
+function setTierFilter(tier) {
+  activeTierFilter = tier || "all";
+  document.querySelectorAll('#tierFilters .tier-pill').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.tier === activeTierFilter);
+  });
+  renderPresets();
+}
+
+function onPresetFilterChange() {
+  renderPresets();
+}
+
 // ─── RENDER LISTS ───────────────────────────────────────────────────────
 function renderPresets() {
+  const query = (document.getElementById('presetSearch')?.value || '').trim().toLowerCase();
+
+  const filteredLlms = presets.llms.filter(p => {
+    if (activeTierFilter !== 'all' && p.tier !== activeTierFilter) return false;
+    if (!query) return true;
+    return (
+      p.name.toLowerCase().includes(query) ||
+      p.file.toLowerCase().includes(query) ||
+      (p.tierLabel && p.tierLabel.toLowerCase().includes(query))
+    );
+  });
+
+  const badge = document.getElementById('presetCountBadge');
+  if (badge) {
+    badge.textContent = `(${filteredLlms.length}/${presets.llms.length})`;
+  }
+
   const renderList = (items, elementId) => {
     const list = document.getElementById(elementId);
     if (!list) return;
     list.innerHTML = '';
-    
+
+    if (items.length === 0) {
+      list.innerHTML = '<div class="empty-state">NO MATCHING MODELS</div>';
+      return;
+    }
+
     items.forEach(p => {
-      const isDownloaded = localModels.some(m => m.file === p.file);
-      
+      const isDownloaded = localModels.some(m => (m.file || '').toLowerCase() === p.file.toLowerCase());
+      const tierBadgeHtml = p.tierLabel
+        ? `<span class="tier-tag tier-${p.tier || 'mid'}">${p.tierLabel}</span>`
+        : '';
+
       const div = document.createElement('div');
       div.className = 'model-item';
       div.innerHTML = `
         <div class="model-info">
-          <span class="model-name">${p.name}</span>
+          <div class="model-title-row">
+            <span class="model-name">${p.name}</span>
+            ${tierBadgeHtml}
+          </div>
           <span class="model-meta">FILE: ${p.file} | SIZE: ${p.size}</span>
         </div>
         <div class="model-actions">
-          ${isDownloaded 
+          ${isDownloaded
             ? `<span class="model-meta" style="color:var(--green)">✓ INSTALLED</span>`
             : `<button class="btn-small primary" onclick="startPresetDownload('${p.url}', '${p.file}')">DOWNLOAD</button>`
           }
@@ -99,7 +177,7 @@ function renderPresets() {
     });
   };
 
-  renderList(presets.llms, 'presetModelsList');
+  renderList(filteredLlms, 'presetModelsList');
   renderList(presets.modules, 'moduleModelsList');
 }
 
@@ -118,12 +196,12 @@ function matchesModelPath(cleanPath, fileName, targetPath) {
 function renderLocalModels() {
   const list = document.getElementById('localModelsList');
   list.innerHTML = '';
-  
+
   if (localModels.length === 0) {
     list.innerHTML = '<div class="empty-state">NO LOCAL MODELS FOUND</div>';
     return;
   }
-  
+
   localModels.forEach(m => {
     const div = document.createElement('div');
     div.className = 'model-item';
@@ -197,15 +275,14 @@ function startPresetDownload(url, filename) {
 function startCustomDownload() {
   const url = document.getElementById('customUrl').value.trim();
   const filename = document.getElementById('customFilename').value.trim();
-  
+
   if (!url) {
     flash('◈ ERROR: NO URL PROVIDED');
     return;
   }
-  
+
   startDownload(url, filename || 'custom_model.gguf');
-  
-  // Clear inputs
+
   document.getElementById('customUrl').value = '';
   document.getElementById('customFilename').value = '';
 }
@@ -215,18 +292,18 @@ function startDownload(url, filename) {
     flash('◈ ALREADY DOWNLOADING: ' + filename);
     return;
   }
-  
+
   activeDownloads[filename] = { progress: 0, speed: '0 MB/s' };
-  
+
   if (window.ue && window.ue.ue_mcp) {
     window.ue.ue_mcp.requestdownload(url, filename);
-    startPolling(); // Start pulling data
+    startPolling();
   } else {
     console.log(`UE_DOWNLOAD_MODEL:${url}|${filename}`);
   }
   addLog('DOWNLOAD', `Initiated: ${filename}`);
   flash(`◈ INITIATING DOWNLOAD: ${filename}`);
-  
+
   renderActiveDownloads();
 }
 
@@ -240,7 +317,7 @@ function deleteModel(filename) {
 
 function rescanModels() {
   if (window.ue && window.ue.ue_mcp) {
-    window.ue.ue_mcp.ready(); // Rescan is just a ready signal
+    window.ue.ue_mcp.ready();
   } else {
     console.log('UE_SCAN_MODELS');
   }
@@ -258,28 +335,26 @@ function renderActiveDownloads() {
   const container = document.getElementById('activeDownloads');
   const dot = document.getElementById('transferDot');
   const emptyState = document.getElementById('noDownloadsState');
-  
+
   const keys = Object.keys(activeDownloads);
-  
+
   if (keys.length === 0) {
     if (emptyState) emptyState.style.display = 'block';
     dot.style.display = 'none';
-    
-    // Clear dynamic elements
+
     Array.from(container.children).forEach(child => {
       if (child.id !== 'noDownloadsState') child.remove();
     });
     return;
   }
-  
+
   if (emptyState) emptyState.style.display = 'none';
   dot.style.display = 'block';
-  
-  // Create or update items
+
   keys.forEach(filename => {
     const data = activeDownloads[filename];
     let dlItem = document.getElementById(`dl-${filename}`);
-    
+
     if (!dlItem) {
       dlItem = document.createElement('div');
       dlItem.id = `dl-${filename}`;
@@ -299,12 +374,11 @@ function renderActiveDownloads() {
       `;
       container.appendChild(dlItem);
     }
-    
-    // Efficiently update only the changing values
+
     const pctEl = document.getElementById(`pct-${filename}`);
     const fillEl = document.getElementById(`fill-${filename}`);
     const speedEl = document.getElementById(`speed-${filename}`);
-    
+
     if (pctEl) pctEl.textContent = `${data.progress.toFixed(1)}%`;
     if (fillEl) fillEl.style.width = `${data.progress}%`;
     if (speedEl) speedEl.textContent = `SPEED: ${data.speed}`;
@@ -334,7 +408,6 @@ function stopPolling() {
 
 // ─── UE BRIDGE: C++ → JS ───────────────────────────────────────────────
 window.updateFromUEBase64 = function(base64) {
-  // Legacy support, but we prefer pulling via startPolling()
   try {
     const bin = atob(base64);
     const bytes = new Uint8Array(bin.length);
@@ -346,7 +419,7 @@ window.updateFromUEBase64 = function(base64) {
 window.updateFromUE = function(jsonData) {
   try {
     const d = JSON.parse(jsonData);
-    
+
     activeModelPath = d.activeModel || "";
     isStandbyState = !!d.isStandby;
     standbyModelPath = d.standbyModel || "";
@@ -361,25 +434,22 @@ window.updateFromUE = function(jsonData) {
       addLog('ERROR', d.lastError, 'err');
     }
 
-    // Update local models list
     if (d.localModels) {
-      localModels = d.localModels; // Array of { file: "...", size: "..." }
+      localModels = d.localModels;
       renderLocalModels();
-      renderPresets(); // Update preset buttons if they are now downloaded
+      renderPresets();
       addLog('SYS', 'Local models registry updated');
     } else if (typeof d.activeModel !== 'undefined' || typeof d.isStandby !== 'undefined') {
       renderLocalModels();
     }
-    
-    // Update download progress
+
     if (d.downloads) {
-      // d.downloads is an array of { file: "...", progress: 45.2, speed: "12.5 MB/s", status: "downloading|complete|error" }
       d.downloads.forEach(dl => {
         if (dl.status === 'complete') {
           delete activeDownloads[dl.file];
           addLog('DOWNLOAD', `Complete: ${dl.file}`, 'ok');
           flash(`◈ DOWNLOAD COMPLETE: ${dl.file}`);
-          rescanModels(); // Automatically rescan after download
+          rescanModels();
         } else if (dl.status === 'error') {
           delete activeDownloads[dl.file];
           const errDetail = dl.error ? `: ${dl.error}` : '';
@@ -391,7 +461,7 @@ window.updateFromUE = function(jsonData) {
       });
       renderActiveDownloads();
     }
-    
+
   } catch (e) {
     addLog('ERROR', `updateFromUE parse failed: ${e.message}`, 'err');
   }

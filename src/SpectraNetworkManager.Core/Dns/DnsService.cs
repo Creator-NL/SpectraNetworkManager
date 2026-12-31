@@ -691,6 +691,10 @@ public sealed class DnsService : IDisposable
     public Task<IReadOnlyList<DnsLogEntry>> LoadRecentLanHistoryAsync(int limit = 1000, CancellationToken ct = default) =>
         _historyDb.GetRecentLanEntriesAsync(limit, ct);
 
+    /// <summary>Loads recent historical queries matching the specified outcomes from the persistent SQLite database.</summary>
+    public Task<IReadOnlyList<DnsLogEntry>> LoadRecentByOutcomesAsync(IReadOnlyList<DnsOutcome> outcomes, int limit = 500, CancellationToken ct = default) =>
+        _historyDb.GetRecentByOutcomesAsync(outcomes, limit, ct);
+
     /// <summary>Returns the client-group-aware filter decision for a domain (PC vs. Phone/TV separated).</summary>
     public FilterDecision DecideForClient(IPAddress clientIp, string domain)
     {

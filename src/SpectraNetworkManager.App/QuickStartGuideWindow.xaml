@@ -114,11 +114,24 @@
                             <TextBlock Text="Click any button below or click '🧭 Tour' in the top bar inside ANY tab for a guided explanation of that exact screen."
                                        TextWrapping="Wrap" FontSize="11.5" Foreground="{StaticResource Muted}" Margin="0,0,0,8"/>
                             <WrapPanel>
-                                <Button Content="🔌 Live Connections" Click="OnJumpConnections" Margin="0,0,6,6" Padding="9,4" FontSize="11.5"/>
-                                <Button Content="🤖 Autonomous Sentinel" Click="OnJumpSentinel" Margin="0,0,6,6" Padding="9,4" FontSize="11.5" Foreground="{StaticResource Cyan}"/>
-                                <Button Content="📚 Learned Knowledge" Click="OnJumpLearnedKnowledge" Margin="0,0,6,6" Padding="9,4" FontSize="11.5" Foreground="{StaticResource Green}"/>
-                                <Button Content="📈 SysMon &amp; Commit" Click="OnJumpSysMon" Margin="0,0,6,6" Padding="9,4" FontSize="11.5"/>
-                                <Button Content="🔒 Quarantine Vault" Click="OnJumpQuarantine" Margin="0,0,6,6" Padding="9,4" FontSize="11.5" Foreground="{StaticResource Magenta}"/>
+                                <Button Content="🔌 Live Connections" Click="OnJumpConnections" Margin="0,0,6,6" Padding="9,4" FontSize="11.5"
+                                        ToolTip="Open real-time sockets, Traffic analytics, Port Scanner, and Packet Inspector."/>
+                                <Button Content="🌐 DNS Sinkhole" Click="OnJumpDns" Margin="0,0,6,6" Padding="9,4" FontSize="11.5" Foreground="{StaticResource Cyan}"
+                                        ToolTip="Open the local DNS Sinkhole with clickable metric chips and blocklist/cache popups."/>
+                                <Button Content="🧪 Controlled Install" Click="OnJumpControlledInstall" Margin="0,0,6,6" Padding="9,4" FontSize="11.5" Foreground="{StaticResource Green}"
+                                        ToolTip="Monitor any .exe/.msi installer to record all files, Registry keys, services, and network calls."/>
+                                <Button Content="🧹 Controlled Uninstall" Click="OnJumpControlledUninstall" Margin="0,0,6,6" Padding="9,4" FontSize="11.5" Foreground="{StaticResource Magenta}"
+                                        ToolTip="Remove stubborn or telemetry-heavy software under Full Air-Gap Internet Blackout with leftover sweeping."/>
+                                <Button Content="🧩 Browser Guard" Click="OnJumpBrowserGuard" Margin="0,0,6,6" Padding="9,4" FontSize="11.5"
+                                        ToolTip="Manage Firefox/Chrome extension ad-shield, Zuignap picker, and YouTube Creator (@Handle) blocks."/>
+                                <Button Content="🤖 Autonomous Sentinel" Click="OnJumpSentinel" Margin="0,0,6,6" Padding="9,4" FontSize="11.5" Foreground="{StaticResource Cyan}"
+                                        ToolTip="Configure Autonomous Sentinel protection modes and CommitManager RWX shield."/>
+                                <Button Content="📚 Learned Knowledge" Click="OnJumpLearnedKnowledge" Margin="0,0,6,6" Padding="9,4" FontSize="11.5" Foreground="{StaticResource Green}"
+                                        ToolTip="Inspect every program learned in Sentinel's local SQLite baseline."/>
+                                <Button Content="📈 SysMon &amp; Commit" Click="OnJumpSysMon" Margin="0,0,6,6" Padding="9,4" FontSize="11.5"
+                                        ToolTip="Monitor CPU, RAM/Commit Charge, and GPU VRAM telemetry."/>
+                                <Button Content="🔒 Quarantine Vault" Click="OnJumpQuarantine" Margin="0,0,6,6" Padding="9,4" FontSize="11.5" Foreground="{StaticResource Magenta}"
+                                        ToolTip="View and restore programs isolated in the 5-Stage Quarantine Vault."/>
                             </WrapPanel>
                         </StackPanel>
                     </Border>
@@ -137,12 +150,15 @@
         <!-- Bottom Bar -->
         <DockPanel Grid.Row="2" Margin="0,14,0,0">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                <Button Content="🧭 Interactive Section Tour" Click="OnOpenTourClick" Margin="0,0,10,0" Padding="12,6" Foreground="{StaticResource Cyan}" FontWeight="SemiBold"/>
-                <Button Content="✓ Apply &amp; Continue" Click="OnApplyAndCloseClick" Padding="16,6" Foreground="{StaticResource Green}" FontWeight="Bold"/>
+                <Button Content="🧭 Interactive Section Tour" Click="OnOpenTourClick" Margin="0,0,10,0" Padding="12,6" Foreground="{StaticResource Cyan}" FontWeight="SemiBold"
+                        ToolTip="Open the guided tour explaining every tab, sub-tab, and safety feature."/>
+                <Button Content="✓ Apply &amp; Continue" Click="OnApplyAndCloseClick" Padding="16,6" Foreground="{StaticResource Green}" FontWeight="Bold"
+                        ToolTip="Save your Sentinel startup preference and enter SpectraNetworkManager."/>
             </StackPanel>
 
             <CheckBox x:Name="DontShowAgainCheck" Content="Never show this Quick Start Guide automatically on startup"
-                      VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{StaticResource Amber}"/>
+                      VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{StaticResource Amber}"
+                      ToolTip="You can still reopen this guide anytime from ⚙️ Settings → 🎓 Quick Start Guide..."/>
         </DockPanel>
     </Grid>
 </Window>
